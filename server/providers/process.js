@@ -1,15 +1,21 @@
 import { spawn } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 
+// Passing an explicit environment avoids silently using separately billed API credentials.
+export function cliEnvironment() {
+  const allowed = ['PATH','HOME','LANG','LC_ALL','TMPDIR','USER','LOGNAME','SSL_CERT_FILE','SSL_CERT_DIR'];
+  return Object.fromEntries(allowed.filter(key => process.env[key] !== undefined).map(key => [key,process.env[key]]));
+}
+
 const MAX_EVENT_BYTES = 32 * 1024 * 1024;
 
 export function providerError(name, diagnostic) {
   const detail = String(diagnostic);
+  if (/authenticat|unauth|sign.?in|login|log in|api.?key|credential|permission.?denied|insufficient.?scope|forbidden|\b40[13]\b/i.test(detail)) {
+    return Object.assign(new Error(`${name} の認証を確認してください。接続方法は docs/providers.md にあります。`), { code: 'auth' });
+  }
   if (/\b429\b|quota|rate.?limit|resource.exhausted|usage.limit|capacity.limit|credit.limit|out of.*credits|hit your.*limit/i.test(detail)) {
     return Object.assign(new Error(`${name} はいま利用上限に達しています。`), { code: 'quota' });
-  }
-  if (/authenticat|unauth|sign.?in|login|log in|api.?key|credential|\b40[13]\b/i.test(detail)) {
-    return new Error(`${name} の認証を確認してください。接続方法は docs/providers.md にあります。`);
   }
   if (/model.*(?:unavailable|not found|not available|invalid)|bad model|unknown model/i.test(detail)) {
     return new Error(`${name} の指定モデルを利用できません。モデルと契約設定を確認してください。`);
@@ -43,7 +49,7 @@ async function* lines(stream) {
 }
 
 // All providers run as separate process groups so cancellation also stops SDK/CLI helpers.
-export async function* runEvents({command, args, env, cwd, input, name}, signal) {
+export async function* runEvents({command, args, env, cwd, input, nextInput, name}, signal) {
   signal.throwIfAborted();
   const child = spawn(command, args, {cwd, env, detached: true, stdio: ['pipe','pipe','pipe']});
   let spawnError;
@@ -56,13 +62,16 @@ export async function* runEvents({command, args, env, cwd, input, name}, signal)
   child.stdin.on('error', () => {}); // Early exit (including auth failures) can close stdin.
   const stop = () => stopGroup(child);
   signal.addEventListener('abort', stop, {once:true});
-  child.stdin.end(input);
+  if (nextInput) child.stdin.write(input);
+  else child.stdin.end(input);
   try {
     for await (const line of lines(child.stdout)) {
       signal.throwIfAborted();
       let event;
       try { event = JSON.parse(line); }
       catch { throw providerError(name, line); }
+      const reply = nextInput?.(event);
+      if (reply) child.stdin.write(reply);
       yield event;
     }
     const code = await closed;

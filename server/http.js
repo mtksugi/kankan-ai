@@ -1,5 +1,6 @@
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
+import { createUsageReader } from './usage.js';
 import { fetchArticle } from './articles.js';
 import { sideContext, streamSideReply } from './side-chat.js';
 import { requireValue, Store } from './store.js';
@@ -56,7 +57,7 @@ async function staticAsset(path, res) {
 
 // Start with app.server.listen(port, '127.0.0.1'). await app.close() stops HTTP,
 // disconnects EventSource clients, aborts generators, waits for them, and closes SQLite.
-export function createApp({ dbPath, providers, learn = () => {} }) {
+export function createApp({ dbPath, providers, learn = () => {}, usage = createUsageReader() }) {
   const store = new Store(dbPath);
   const byId = new Map(providers.map(provider => [provider.id, provider]));
   const clients = new Set();
@@ -165,6 +166,11 @@ export function createApp({ dbPath, providers, learn = () => {} }) {
         clients.add(res);
         res.on('close', () => clients.delete(res));
         return;
+      }
+      const usagePath = path.match(/^\/api\/usage\/([\w-]+)$/);
+      if (usagePath) {
+        const id = participant(usagePath[1]).id;
+        return json(res, 200, await usage.get(id));
       }
       if (path === '/api/providers') return json(res, 200, providers.map(({ id, name }) => ({ id, name })));
       if (path === '/api/settings/side') return json(res, 200, store.sideSetting());
@@ -280,6 +286,7 @@ export function createApp({ dbPath, providers, learn = () => {} }) {
         const stopped = server.listening ? new Promise(resolve => server.close(resolve)) : Promise.resolve();
         for (const client of clients) client.end();
         server.closeAllConnections();
+        await usage.close();
         await stopped;
         for (const { controller } of runs.values()) controller.abort();
         await Promise.allSettled([...runs.values()].map(run => run.done));

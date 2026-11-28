@@ -21,6 +21,12 @@ node --input-type=module -e 'import {Cursor} from "@cursor/sdk"; await Cursor.au
 
 会話の各回答に、送信したモデル指定と実モデルの報告を別々に表示します。Claudeではアシスタントの応答イベントに含まれるモデル名を記録します。Codex・agyの通常の応答とCursor SDKのローカル実行では、回答を生成した実モデルの報告を確認できないため「未報告」と表示します。
 
+## 契約の利用枠
+
+「利用枠」を開くと、ChatGPTはCodexの `account/rateLimits/read`、Claudeは組み込みの `/usage` で、それぞれの契約枠を照会します。残率は報告された使用率から計算します。枠の報告がない場合や照会に失敗した場合は、各カードの公式確認先を使えます。照会結果はローカルの画面にだけ表示します。[Codex App Server](https://learn.chatgpt.com/docs/app-server)・[Claude の使用状況レポート](https://code.claude.com/docs/en/agent-sdk/typescript#sdkusagereport)
+
+agyはターミナルで `agy` を起動して `/usage` を入力します。GrokはCursorの既存プランではSpending、X SubscriptionではUsageを開きます。[Antigravity の利用枠](https://antigravity.google/docs/cli/commands/usage)・[Cursor の利用状況](https://cursor.com/help/models-and-usage/usage-limits)
+
 ## 動作を確認するとき
 
 1. 各AIを一人ずつ選び、短いテキストを送る。表示される名前と選んだAIが一致することを確認する。
