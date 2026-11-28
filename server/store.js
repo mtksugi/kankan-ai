@@ -165,6 +165,8 @@ export class Store {
   reply(themeId, participantId, body) {
     const thread = this.thread(themeId, participantId);
     requireValue(thread.status !== 'streaming', '回答の完了を待ってください。', 409);
+    const first = this.db.prepare("SELECT text FROM messages WHERE themeId=? AND participantId=? AND role='assistant' ORDER BY rowid LIMIT 1").get(themeId, participantId);
+    requireValue(first?.text.trim(), '最初の回答を再試行してから返信してください。', 409);
     const text = string(body.text, 100_000, '返信を入力してください。').trim();
     let quote = null;
     if (body.quote != null) {

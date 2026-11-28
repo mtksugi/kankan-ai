@@ -85,9 +85,13 @@ test('same root and memory snapshot, private histories, quota isolation, quotes,
   assert.deepEqual(initial.threads.map(thread => thread.status), ['done', 'quota']);
   assert.deepEqual(contexts[0].memory, []);
   assert.deepEqual(contexts[0].history, []);
+  await app.api(path + '/threads/b/messages', { text: '回答失敗後の別の問い' }, { status: 409 });
   fail = false;
   await app.api(path + '/threads/b/retry', {}, { status: 201 });
   await finished(app.api, first.id);
+  await app.api(path + '/threads/b/messages', { text: '最初の返事の続き' }, { status: 201 });
+  const recovered = await finished(app.api, first.id);
+  assert.deepEqual(recovered.threads[1].messages.map(message => message.role), ['assistant', 'user', 'assistant']);
   const original = initial.threads[0].messages[0];
   const quote = { messageId: original.id, text: '返事' };
   await app.api(path + '/threads/b/messages', { text: '別の相手', quote }, { status: 400 });
@@ -102,10 +106,10 @@ test('same root and memory snapshot, private histories, quota isolation, quotes,
   assert.deepEqual(contexts.at(-1).history, []);
   await app.api(path + '/threads', { participantId: 'c' }, { status: 409 });
   const memories = await app.api('memories');
-  assert.equal(memories[1].sources[0].messageId, result.threads[0].messages[1].id);
+  assert.equal(memories.find(item => item.text === '秘密の続き').sources[0].messageId, result.threads[0].messages[1].id);
   const next = await app.api('themes', { text: '次', participants: ['b'] }, { status: 201 });
   await finished(app.api, next.id);
-  assert.deepEqual(contexts.at(-1).memory, [{ text: seed.text, kind: 'explicit' }, { text: '秘密の続き', kind: 'explicit' }]);
+  assert.deepEqual(contexts.at(-1).memory, [{ text: seed.text, kind: 'explicit' }, { text: '最初の返事の続き', kind: 'explicit' }, { text: '秘密の続き', kind: 'explicit' }]);
   await app.close();
   app = await listen(options);
   assert.deepEqual(await app.api(path), result);
