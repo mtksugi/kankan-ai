@@ -89,6 +89,11 @@ export function createApp({ dbPath, providers, learn = () => {} }) {
     return provider;
   }
 
+  function modelSetting(provider) {
+    return { id: provider.id, name: provider.name, model: store.preferredModel(provider.id),
+      defaultModel: provider.defaultModel ?? null, suggestions: provider.suggestions ?? [] };
+  }
+
   function launch(themeId, participantId, answerId) {
     const controller = new AbortController();
     const done = (async () => {
@@ -108,7 +113,12 @@ export function createApp({ dbPath, providers, learn = () => {} }) {
       try {
         const context = store.context(themeId, participantId, answerId);
         const provider = participant(participantId);
-        for await (const chunk of provider.generate({ ...context, signal: controller.signal })) {
+        const model = store.preferredModel(participantId) ?? provider.defaultModel ?? null;
+        store.startAnswerModel(answerId, model);
+        const onModel = actual => {
+          if (!controller.signal.aborted) store.reportAnswerModel(answerId, actual);
+        };
+        for await (const chunk of provider.generate({ ...context, model, onModel, signal: controller.signal })) {
           controller.signal.throwIfAborted();
           if (!chunk) continue;
           requireValue(typeof chunk === 'string', '回答の形式が不正です。');
@@ -156,6 +166,7 @@ export function createApp({ dbPath, providers, learn = () => {} }) {
         return;
       }
       if (path === '/api/providers') return json(res, 200, providers.map(({ id, name }) => ({ id, name })));
+      if (path === '/api/settings/models') return json(res, 200, providers.map(modelSetting));
       if (path === '/api/memories') return json(res, 200, store.memories());
       if (path === '/api/themes') return json(res, 200, store.listThemes());
       if (themePath) return json(res, 200, store.theme(themePath[1], url.searchParams.get('omitRoot') === '1'));
@@ -163,6 +174,12 @@ export function createApp({ dbPath, providers, learn = () => {} }) {
     }
 
     const body = method === 'POST' || method === 'PATCH' ? await jsonBody(req) : {};
+    const modelSettingPath = path.match(/^\/api\/settings\/models\/([\w-]+)$/);
+    if (modelSettingPath && method === 'PATCH') {
+      const provider = participant(modelSettingPath[1]);
+      store.setPreferredModel(provider.id, body.model);
+      return json(res, 200, modelSetting(provider));
+    }
     if (themePath && method === 'DELETE') {
       const id = themePath[1];
       store.deleteTheme(id);

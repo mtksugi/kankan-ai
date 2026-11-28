@@ -6,6 +6,13 @@ import { imageExtensions, inputErrors } from '../public/input-policy.js';
 import { providerError, runEvents } from './providers/process.js';
 
 const names = {chatgpt:'ChatGPT', claude:'Claude', agy:'agy', grok:'Grok'};
+const modelSuggestions = {
+  chatgpt: ['gpt-6.2-astra', 'gpt-6.2-sol'],
+  claude: ['claude-fable-5-2', 'fable', 'opus', 'sonnet'],
+  agy: ['gemini-4-neon-high', 'gemini-3.8-flash-low'],
+  grok: ['grok-4.7']
+};
+const grokDefault = () => process.env.KANKAN_GROK_MODEL || 'grok-4.7';
 const cursorWorker = fileURLToPath(new URL('./providers/cursor-worker.js', import.meta.url));
 const maxDurationMs = 5 * 60_000;
 
@@ -46,19 +53,20 @@ export async function prepareRequest(id, context, cwd) {
   const {images} = context.root;
   const prompt = promptFor(context);
   const env = cliEnvironment();
+  const modelArgs = context.model ? ['--model', context.model] : [];
   const common = {name:names[id], cwd, env};
   if (id === 'chatgpt') {
     const paths = await saveImages(images, cwd);
     const disabled = ['shell_tool','unified_exec','apps','plugins','hooks','browser_use','computer_use','multi_agent','multi_agent_v2','view_image','image_generation','memories'];
     const args = ['--no-daemon','--ask-for-approval','never','--search','exec','--ignore-user-config','--ignore-rules','--ephemeral','--sandbox','read-only','--skip-git-repo-check','--json',
       '-c','forced_login_method="chatgpt"',...disabled.flatMap(feature => ['--disable',feature]),
-      ...paths.flatMap(path => ['--image',path]),'-'];
+      ...modelArgs,...paths.flatMap(path => ['--image',path]),'-'];
     return {...common,command:'codex',args,input:prompt};
   }
   if (id === 'claude') {
     const content = [{type:'text',text:prompt},...images.map(({type,data}) => ({type:'image',source:{type:'base64',media_type:type,data}}))];
     const input = JSON.stringify({type:'user',message:{role:'user',content}}) + '\n';
-    const args = ['-p','--safe-mode','--restricted','--strict-mcp-config','--no-chrome','--disable-slash-commands','--no-session-persistence',
+    const args = ['-p',...modelArgs,'--safe-mode','--restricted','--strict-mcp-config','--no-chrome','--disable-slash-commands','--no-session-persistence',
       '--permission-mode','dontAsk','--tools','WebSearch','--allowedTools','WebSearch','--output-format','stream-json','--input-format','stream-json','--include-partial-messages','--verbose'];
     return {...common,command:'claude',args,input};
   }
@@ -71,14 +79,14 @@ export async function prepareRequest(id, context, cwd) {
       allowNonWorkspaceAccess: false,
       permissions: {deny, allow: paths.map(path => `read_file(${path})`)}
     };
-    const args = ['--sandbox','--mode','plan','--disable-slash-commands','--settings',JSON.stringify(settings),'--input-format','stream-json','--output-format','stream-json'];
+    const args = [...modelArgs,'--sandbox','--mode','plan','--disable-slash-commands','--settings',JSON.stringify(settings),'--input-format','stream-json','--output-format','stream-json'];
     const attachmentNote = paths.length ? '\n添付画像を一枚ずつ 画像読み取りツールで開いてから返答してください。\n' + paths.join('\n') : '';
     const input = JSON.stringify({event:'user',message:{content:prompt + attachmentNote}}) + '\n';
     return {...common,command:'agy',args,input,requiredImages:paths};
   }
   if (id !== 'grok') throw new Error('未登録の参加者です。');
   if (process.env.CURSOR_API_KEY) env.CURSOR_API_KEY = process.env.CURSOR_API_KEY;
-  if (process.env.KANKAN_GROK_MODEL) env.KANKAN_GROK_MODEL = process.env.KANKAN_GROK_MODEL;
+  env.KANKAN_GROK_MODEL = context.model ?? grokDefault();
   const input = JSON.stringify({text:prompt,images:images.map(({type,data}) => ({mimeType:type,data}))});
   return {...common,command:process.execPath,args:[cursorWorker],input};
 }
@@ -111,6 +119,10 @@ function readEvent(id, event, state) {
     return;
   }
   if (id === 'claude') {
+    // These are assistant-message reports. The init event describes a session setting.
+    const message = event.type === 'assistant' ? event.message :
+      event.type === 'stream_event' && event.event?.type === 'message_start' ? event.event.message : null;
+    if (!event.parent_tool_use_id && message?.model && message.model !== '<synthetic>') state.onModel?.(message.model);
     collectClaudeCitations(event, state.citations);
     if (event.type === 'result') {
       if (event.is_error || event.subtype !== 'success') throw providerError(names[id], [event.subtype,event.result,...(event.errors || [])].join(' '));
@@ -138,9 +150,9 @@ function readEvent(id, event, state) {
   return event;
 }
 
-export async function* decodeResponse(id, request, events) {
+export async function* decodeResponse(id, request, events, onModel) {
   let answer = '';
-  const state = {imagesRead:new Set(), citations:new Set()};
+  const state = {imagesRead:new Set(), citations:new Set(), onModel};
   const missingImage = () => request.requiredImages?.some(path => !state.imagesRead.has(path));
   for await (const event of events) {
     const part = readEvent(id, event, state);
@@ -173,7 +185,7 @@ async function* generate(id, context) {
   const cwd = await mkdtemp(join(tmpdir(), 'kankan-chat-'));
   try {
     const request = await prepareRequest(id, context, cwd);
-    yield* decodeResponse(id, request, runEvents(request, signal));
+    yield* decodeResponse(id, request, runEvents(request, signal), context.onModel);
   } catch (error) {
     if (deadline.aborted) throw new Error(`${names[id]} が制限時間内に応答しませんでした。`);
     throw error;
@@ -183,5 +195,7 @@ async function* generate(id, context) {
 }
 
 export const providers = Object.entries(names).map(([id,name]) => ({
-  id, name, generate: context => generate(id, context)
+  id, name, suggestions: modelSuggestions[id],
+  get defaultModel() { return id === 'grok' ? grokDefault() : null; },
+  generate: context => generate(id, context)
 }));

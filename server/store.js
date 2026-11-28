@@ -79,6 +79,12 @@ export class Store {
         FOREIGN KEY(themeId, participantId) REFERENCES threads(themeId,participantId)
       );
       CREATE INDEX IF NOT EXISTS message_thread ON messages(themeId,participantId);
+      CREATE TABLE IF NOT EXISTS model_preferences (
+        participantId TEXT PRIMARY KEY, model TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS answer_models (
+        messageId TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE, requested TEXT, actual TEXT
+      );
       CREATE TABLE IF NOT EXISTS memories (
         id TEXT PRIMARY KEY, text TEXT NOT NULL, kind TEXT NOT NULL,
         sources TEXT NOT NULL DEFAULT '[]', suppressed INTEGER NOT NULL DEFAULT 0
@@ -167,9 +173,36 @@ export class Store {
     return row;
   }
 
+  preferredModel(participantId) {
+    return this.db.prepare('SELECT model FROM model_preferences WHERE participantId=?').get(participantId)?.model ?? null;
+  }
+
+  setPreferredModel(participantId, model) {
+    if (model === null) {
+      this.db.prepare('DELETE FROM model_preferences WHERE participantId=?').run(participantId);
+      return;
+    }
+    requireValue(typeof model === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/u.test(model),
+      'モデルIDは128文字以内の半角英数字・ピリオド・ハイフン・下線・コロン・スラッシュで入力してください。');
+    this.db.prepare('INSERT INTO model_preferences VALUES (?,?) ON CONFLICT(participantId) DO UPDATE SET model=excluded.model').run(participantId, model);
+  }
+
+  startAnswerModel(answerId, requested) {
+    this.db.prepare('INSERT INTO answer_models VALUES (?,?,NULL) ON CONFLICT(messageId) DO UPDATE SET requested=excluded.requested, actual=NULL')
+      .run(answerId, requested);
+  }
+
+  reportAnswerModel(answerId, actual) {
+    if (typeof actual === 'string' && actual.trim() && actual.length <= 256) {
+      this.db.prepare('UPDATE answer_models SET actual=? WHERE messageId=?').run(actual, answerId);
+    }
+  }
+
   messages(themeId, participantId) {
-    return this.db.prepare('SELECT id,role,text,quote FROM messages WHERE themeId=? AND participantId=? ORDER BY rowid').all(themeId, participantId)
-      .map(({ quote, ...message }) => {
+    return this.db.prepare(`SELECT m.id,m.role,m.text,m.quote,a.messageId,a.requested,a.actual FROM messages m
+      LEFT JOIN answer_models a ON a.messageId=m.id WHERE m.themeId=? AND m.participantId=? ORDER BY m.rowid`).all(themeId, participantId)
+      .map(({ quote, messageId, requested, actual, ...message }) => {
+        if (messageId) message.model = { requested, actual };
         if (!quote) return message;
         const stored = JSON.parse(quote);
         return Array.isArray(stored) ? { ...message, quotes: stored } : { ...message, quote: stored };
