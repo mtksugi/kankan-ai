@@ -56,9 +56,14 @@ function inline(text, offset, track) {
   return html + literal(text.slice(at), offset + at, track);
 }
 
-export function markdown(text = '', track = false) {
+export function markdown(text = '', track = false, joinLines = false) {
   const html = [];
   let codeStart = null, list = '';
+  const paragraph = [];
+  const closeParagraph = () => {
+    if (paragraph.length) html.push('<p>' + paragraph.join('<br>') + '</p>');
+    paragraph.length = 0;
+  };
   const closeList = () => { if (list) html.push('</' + list + '>'); list = ''; };
   const closeCode = end => {
     const body = text.slice(codeStart, end).replace(/\r?\n$/, '');
@@ -70,6 +75,7 @@ export function markdown(text = '', track = false) {
   for (const match of text.matchAll(/([^\r\n]*)(\r\n|\r|\n|$)/g)) {
     const line = match[1], offset = match.index;
     if (/^\s*```/.test(line)) {
+      closeParagraph();
       closeList();
       if (codeStart === null) codeStart = offset + match[0].length;
       else closeCode(offset);
@@ -78,6 +84,7 @@ export function markdown(text = '', track = false) {
     if (codeStart !== null) continue;
     const item = line.match(/^(\s*(?:(\d+)\.|[-*])\s+)(.+)/);
     if (item) {
+      closeParagraph();
       const type = item[2] ? 'ol' : 'ul';
       if (list !== type) { closeList(); list = type; html.push('<' + type + '>'); }
       html.push('<li>' + inline(item[3], offset + item[1].length, track) + '</li>');
@@ -86,13 +93,23 @@ export function markdown(text = '', track = false) {
     closeList();
     const block = line.match(/^(#{1,6}\s+|>\s?)(.*)/);
     if (block) {
+      closeParagraph();
       const tag = block[1].startsWith('>') ? 'blockquote' : 'h3';
       html.push('<' + tag + '>' + inline(block[2], offset + block[1].length, track) + '</' + tag + '>');
-    } else if (line.trim()) html.push('<p>' + inline(line, offset, track) + '</p>');
+    } else if (line.trim()) {
+      paragraph.push(inline(line, offset, track));
+      if (!joinLines) closeParagraph();
+    } else closeParagraph();
   }
   closeList();
+  closeParagraph();
   if (codeStart !== null) closeCode(text.length);
   return html.join('');
+}
+
+// User paragraphs follow their own blank lines, including inside the opening post.
+export function userMarkdown(text) {
+  return markdown(text, false, true);
 }
 
 export function selectedSource(block, range, source) {
