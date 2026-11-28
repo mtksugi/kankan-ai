@@ -264,3 +264,41 @@ test('deleting a theme cancels its generation and removes only its data and evid
   assert.equal(memory.text, '共通メモ');
   assert.deepEqual(memory.sources, [{ themeId: kept.id, text: '保持する' }]);
 });
+
+test('provider settings persist, apply to future runs and leave pre-upgrade answers unlabelled', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'kankan-models-'));
+  const dbPath = join(dir, 'data.db');
+  const legacy = new Store(dbPath);
+  const { themeId } = legacy.createTheme({ text: '旧テーマ' });
+  const firstId = legacy.addThread(themeId, 'chatgpt');
+  legacy.append(firstId, '過去の回答');
+  legacy.status(themeId, 'chatgpt', 'done');
+  legacy.db.exec('DROP TABLE answer_models; DROP TABLE model_preferences');
+  legacy.db.close();
+  const provider = { id: 'chatgpt', name: 'ChatGPT', async *generate({ model, onModel }) {
+    if (model === 'alias') onModel('actual-snapshot');
+    yield model ?? 'default';
+  } };
+  let app = await listen({ dbPath, providers: [provider] });
+  t.after(async () => { await app.close(); await rm(dir, { recursive: true, force: true }); });
+  const settings = 'settings/models/chatgpt';
+  const set = (model, status = 200) => app.api(settings, { model }, { method: 'PATCH', status });
+  const reply = async () => {
+    await app.api('themes/' + themeId + '/threads/chatgpt/messages', { text: '続き' }, { status: 201 });
+    return (await finished(app.api, themeId)).threads[0].messages;
+  };
+  assert.equal((await app.api('settings/models'))[0].model, null);
+  await set('--bad', 400);
+  await set('alias');
+  await app.close();
+  app = await listen({ dbPath, providers: [provider] });
+  assert.equal((await app.api('settings/models'))[0].model, 'alias');
+  await reply();
+  await set(null);
+  const messages = await reply();
+  assert.equal(messages[0].model, undefined);
+  assert.deepEqual(messages[2].model, { requested: 'alias', actual: 'actual-snapshot' });
+  assert.equal(messages[2].text, 'alias');
+  assert.deepEqual(messages[4].model, { requested: null, actual: null });
+  assert.equal(messages[4].text, 'default');
+});

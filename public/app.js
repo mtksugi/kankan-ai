@@ -3,6 +3,7 @@ import { api, badge, esc, imageUrl, link, markdown, replyPreview, route, selecte
 import { maxTextChars } from './input-policy.js';
 import { compose, homeDraft, submitWithShortcut } from './compose.js';
 
+import { answerModelLabel, showSettings } from './model-settings.js';
 import { bindThemeActions, themeActionsButton } from './theme-actions.js';
 
 const page = document.querySelector('#page');
@@ -89,7 +90,7 @@ function crumbs(label, href) {
 function parseRoute() {
   const [view, id, pid, messageId] = location.hash.slice(1).split('/').slice(1).map(decodeURIComponent);
   if (view === 'theme' && id) return { view, id, pid, messageId };
-  return { view: view === 'memory' ? view : 'home' };
+  return { view: ['memory', 'settings'].includes(view) ? view : 'home' };
 }
 
 function materials(root) {
@@ -257,9 +258,14 @@ function updateThread(theme, pid) {
       node.className = 'message ' + (message.role === 'user' ? 'from-user' : 'from-ai');
       node.dataset.message = message.id;
       node.tabIndex = -1;
-      node.innerHTML = `<div class="byline">${message.role === 'user' ? 'あなた' : badge(provider(pid)) + esc(provider(pid).name)}</div>
+      node.innerHTML = `<div class="byline">${message.role === 'user' ? 'あなた' : badge(provider(pid)) + esc(provider(pid).name) + '<small class="answer-model"></small>'}</div>
         <div class="prose"></div>`;
       container.append(node);
+    }
+    if (message.role === 'assistant') {
+      const label = answerModelLabel(message.model);
+      const metadata = node.querySelector('.answer-model');
+      if (metadata.textContent !== label) metadata.textContent = label;
     }
     // Stable message elements preserve scroll position and selections while other AIs stream.
     if (node._text !== message.text && !(selected?.toString() && node.contains(selected.anchorNode))) {
@@ -375,6 +381,10 @@ async function navigate() {
   document.querySelector('#nav-toggle').setAttribute('aria-expanded', 'false');
   try {
     screen = parseRoute();
+    for (const link of document.querySelectorAll('.sidebar-tools a')) {
+      if (link.hash === '#/' + screen.view) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+    }
     updateHistory();
     if (screen.view === 'home') {
       crumbs('新しいテーマ');
@@ -385,7 +395,10 @@ async function navigate() {
       }, notify);
     } else {
       page.innerHTML = '<p class="muted">読み込み中…</p>';
-      if (screen.view === 'memory') {
+      if (screen.view === 'settings') {
+        const settings = await api('settings/models');
+        if (version === revision) { crumbs('設定'); showSettings(page, settings, notify); }
+      } else if (screen.view === 'memory') {
         const memories = await api('memories');
         if (version === revision) memoryView(memories);
       } else {

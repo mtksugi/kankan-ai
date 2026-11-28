@@ -11,7 +11,7 @@ try {
   for await (const chunk of process.stdin) input += chunk;
   const agent = await Agent.create({
     apiKey: process.env.CURSOR_API_KEY,
-    model: {id: process.env.KANKAN_GROK_MODEL || 'grok-4.7'},
+    model: {id: process.env.KANKAN_GROK_MODEL},
     tools: ['webSearch'],
     local: {cwd: process.cwd(), settingSources: [], fs: emptyFs()}
   });

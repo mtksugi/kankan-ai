@@ -40,7 +40,9 @@ h2 { font: 600 19px/1.5 var(--serif); }
 #history a span { margin-right: 8px; font-size: 14px; color: #7a8877; }
 #history a:hover, #history a[aria-current] { background: #e2e6da; color: #2d412b; }
 .sidebar-empty { font-size: 12px; margin: 5px 14px; color: var(--mute); }
-.memory-nav { margin-top: auto; display: flex; gap: 10px; align-items: center; padding: 14px 9px 0; border-top: 1px solid var(--line); color: #444b40; text-decoration: none; font-size: 13px; }
+.sidebar-tools { margin-top: auto; padding-top: 7px; border-top: 1px solid var(--line); }
+.memory-nav[aria-current] { background: var(--soft); }
+.memory-nav { display: flex; gap: 10px; align-items: center; padding: 5px 9px; border-radius: 5px; color: #444b40; text-decoration: none; font-size: 13px; }
 .memory-nav span { font-size: 20px; }
 .topbar { height: 64px; display: flex; align-items: center; gap: 15px; padding: 0 clamp(20px, 4vw, 64px); border-bottom: 1px solid var(--line); }
 #breadcrumbs { display: flex; gap: 13px; align-items: center; font-size: 12px; color: var(--mute); }
@@ -195,3 +197,19 @@ details summary { color: var(--mute); font-size: 13px; }
 .theme-actions-footer { display: flex; gap: 8px; justify-content: flex-end; margin-top: 20px; }
 
 .theme-actions-footer .danger { margin-right: auto; color: #874d3a; }
+
+.settings h2 { margin-top: 27px; }
+.settings .intro { margin-top: 5px; }
+.model-list { border: 1px solid var(--line); border-radius: 9px; background: var(--surface); }
+.model-setting { display: grid; grid-template-columns: minmax(100px, 1fr) minmax(150px, 2fr) auto; align-items: start; column-gap: 14px; padding: 17px 20px; }
+.model-setting + .model-setting { border-top: 1px solid var(--line); }
+.model-setting label { display: flex; align-items: center; gap: 9px; min-height: 38px; font-size: 14px; font-weight: 650; }
+.model-fields select, .model-fields input { width: 100%; min-height: 38px; border-radius: 5px; border: 1px solid #c5c9c0; background: var(--surface); padding: 5px 9px; font-size: 14px; }
+.model-fields input { margin-top: 6px; }
+.model-setting button { min-height: 38px; }
+.byline:has(.answer-model) { flex-wrap: wrap; }
+.answer-model { color: var(--mute); font-size: 11px; font-weight: 400; overflow-wrap: anywhere; }
+@media (max-width: 620px) {
+  .model-setting { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; padding: 12px; }
+  .model-setting label { grid-column: 1 / -1; }
+}

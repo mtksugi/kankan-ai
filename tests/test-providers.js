@@ -104,3 +104,34 @@ test('Claude stream and completed blocks preserve only cited, safe source URLs o
   const answer = (await chunks(decodeResponse('claude',{},events))).join('');
   assert.equal(answer,text + '\n\n出典\n\n- https://example.org/paper\n- https://example.org/news');
 });
+
+test('explicit model flags, native defaults and Cursor environment precedence', async t => {
+  const bare = { ...context, root: { ...context.root, images: [] } };
+  for (const id of ['chatgpt', 'claude', 'agy']) {
+    const initial = await prepareRequest(id, bare, tmpdir());
+    assert.equal(initial.args.includes('--model'), false);
+    const selected = await prepareRequest(id, { ...bare, model: 'sample-model' }, tmpdir());
+    assert.equal(selected.args[selected.args.indexOf('--model') + 1], 'sample-model');
+  }
+  const orig = process.env.KANKAN_GROK_MODEL;
+  t.after(() => { if (orig === undefined) delete process.env.KANKAN_GROK_MODEL; else process.env.KANKAN_GROK_MODEL = orig; });
+  delete process.env.KANKAN_GROK_MODEL;
+  const cursorModel = async model => (await prepareRequest('grok', { ...bare, model }, tmpdir())).env.KANKAN_GROK_MODEL;
+  assert.equal(await cursorModel(null), 'grok-4.7');
+  process.env.KANKAN_GROK_MODEL = 'env-model';
+  assert.equal(await cursorModel(null), 'env-model');
+  assert.equal(await cursorModel('chosen'), 'chosen');
+});
+
+test('only Claude answer reports supply model identity', async () => {
+  const reported = [];
+  const events = [
+    { type: 'system', subtype: 'init', model: 'requested-alias' },
+    { type: 'assistant', parent_tool_use_id: 'tool', message: { model: 'tool-model' } },
+    { type: 'assistant', message: { model: '<synthetic>' } },
+    { type: 'stream_event', event: { type: 'message_start', message: { model: 'snapshot' } } },
+    { type: 'result', subtype: 'success', result: 'ok', modelUsage: { 'other-model': {} } }
+  ];
+  assert.deepEqual(await chunks(decodeResponse('claude', {}, events, value => reported.push(value))), ['ok']);
+  assert.deepEqual(reported, ['snapshot']);
+});

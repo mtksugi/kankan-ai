@@ -15,7 +15,11 @@ Cursor SDKの初回ログインは、依存関係をインストールしたリ�
 node --input-type=module -e 'import {Cursor} from "@cursor/sdk"; await Cursor.auth.login({apiKeyName:"KanKan AI"})'
 ```
 
-既定のGrokモデルは `grok-4.7`。契約で使えるGrokのモデルIDが異なる場合は、サーバー起動前に `KANKAN_GROK_MODEL` にそのIDを指定します。
+## 既定モデル
+
+左サイドバーの「設定」で、参加者ごとに候補または「モデルIDを入力…」を選んで保存します。利用できるモデルは各アカウントの契約に従います。ChatGPT・Claude・agyは「接続先の既定」のときCLIにモデル指定を渡しません。GrokはCursor SDKがモデルIDを必要とするため、設定画面の指定、環境変数 `KANKAN_GROK_MODEL`、`grok-4.7` の順で選びます。
+
+会話の各回答に、送信したモデル指定と実モデルの報告を別々に表示します。Claudeではアシスタントの応答イベントに含まれるモデル名を記録します。Codex・agyの通常の応答とCursor SDKのローカル実行では、回答を生成した実モデルの報告を確認できないため「未報告」と表示します。
 
 ## 動作を確認するとき
 
