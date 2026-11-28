@@ -1,4 +1,5 @@
 import { api, badge, esc, imageUrl, link, markdown, replyPreview, route, selectedSource } from './view.js';
+import { maxTextChars } from './input-policy.js';
 import { compose, homeDraft } from './compose.js';
 
 const page = document.querySelector('#page');
@@ -128,7 +129,7 @@ function showThread(theme, pid) {
     <header class="conversation-head">${badge(p)}<div><h1>${esc(p.name)}</h1><p>${esc(theme.title)}</p></div></header>
     ${materials(theme.root)}<div id="messages"></div><div id="thread-state" role="status"></div>
     <form id="reply"><div id="quoting"></div><label for="reply-text">${esc(p.name)} に返信</label>
-      <textarea id="reply-text" rows="3" placeholder="続きを話す…" maxlength="100000"></textarea>
+      <textarea id="reply-text" rows="3" placeholder="続きを話す…" maxlength="${maxTextChars}"></textarea>
       <div class="reply-tools"><span>返事の一節を選択して引用（⌥Q）</span><button class="primary">返信する ↗</button></div>
     </form><button type="button" id="quote-action" class="quote-action" aria-keyshortcuts="Alt+Q" hidden>選択部分を引用</button></section>`;
   const form = page.querySelector('#reply');

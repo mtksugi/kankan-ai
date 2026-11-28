@@ -1,3 +1,4 @@
+import { maxTextChars } from '../public/input-policy.js';
 // Article requests go directly to a checked DNS address, including after redirects.
 import { lookup } from 'node:dns/promises';
 import http from 'node:http';
@@ -103,7 +104,7 @@ export function articleText(html, fallbackTitle) {
   }
   return {
     title: (cleanText(title.join('')) || fallbackTitle).slice(0, 500),
-    text: (cleanText(article.join('')) || cleanText(main.join('')) || cleanText(full.join(''))).slice(0, 100_000),
+    text: (cleanText(article.join('')) || cleanText(main.join('')) || cleanText(full.join(''))).slice(0, maxTextChars),
   };
 }
 
@@ -137,7 +138,7 @@ export async function fetchArticle(input) {
         || 'utf-8';
       const body = new TextDecoder(charset).decode(bytesRead);
       const parsed = /^text\/plain/i.test(type)
-        ? { title: url.hostname, text: body.trim().slice(0, 100_000) }
+        ? { title: url.hostname, text: body.trim().slice(0, maxTextChars) }
         : articleText(body, url.hostname);
       if (!parsed.text) throw new Error('記事の本文が空です。');
       return { url: url.href, ...parsed };

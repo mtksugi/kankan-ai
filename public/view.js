@@ -1,3 +1,5 @@
+import { imageTypes } from './input-policy.js';
+
 // User text and model output are always escaped, including text that looks like HTML.
 export function esc(value = '') {
   return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -145,6 +147,6 @@ export async function api(path, method = 'GET', data) {
 }
 
 export function imageUrl(image) {
-  return ['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(image.type) && /^[A-Za-z0-9+/=]+$/.test(image.data)
+  return imageTypes.includes(image.type) && /^[A-Za-z0-9+/=]+$/.test(image.data)
     ? 'data:' + image.type + ';base64,' + image.data : '';
 }

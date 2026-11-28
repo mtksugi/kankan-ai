@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { imageTypes, inputErrors, maxArticles, maxImageBytes, maxImages, maxTextChars } from '../public/input-policy.js';
 import { articleUrl } from './articles.js';
 
 export function requireValue(value, message, status = 400) {
@@ -20,20 +21,20 @@ function list(value, max, label) {
 
 function readRoot({ text = '', articles = [], images = [] }) {
   const root = {
-    text: string(text, 100_000, '投稿は10万文字以内で入力してください。', true).trim(),
-    articles: list(articles, 8, '記事は8件までです。').map(article => {
+    text: string(text, maxTextChars, `投稿は${maxTextChars.toLocaleString('ja-JP')}文字以内で入力してください。`, true).trim(),
+    articles: list(articles, maxArticles, inputErrors.articles).map(article => {
       requireValue(article && typeof article === 'object', '記事を確認してください。');
       try { articleUrl(article.url); } catch { requireValue(false, '記事のURLを確認してください。'); }
       return {
         url: article.url,
         title: string(article.title, 500, '記事のタイトルを確認してください。', true),
-        text: string(article.text, 100_000, '記事の本文を確認してください。'),
+        text: string(article.text, maxTextChars, '記事の本文を確認してください。'),
       };
     }),
-    images: list(images, 4, '画像は4枚までです。').map(image => {
-      requireValue(image && ['image/png', 'image/jpeg', 'image/webp'].includes(image.type), '対応画像はPNG・JPEG・WebPです。');
+    images: list(images, maxImages, inputErrors.images).map(image => {
+      requireValue(image && imageTypes.includes(image.type), inputErrors.imageType);
       const name = string(image.name, 255, '画像の名前を確認してください。');
-      const data = string(image.data, 11_184_812, '画像のサイズを確認してください。');
+      const data = string(image.data, 4 * Math.ceil(maxImageBytes / 3), inputErrors.imageSize);
       requireValue(data.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(data), '画像の形式を確認してください。');
       const signature = Buffer.from(data.slice(0, 24), 'base64');
       const valid = {
@@ -45,7 +46,7 @@ function readRoot({ text = '', articles = [], images = [] }) {
       return { name, type: image.type, data };
     }),
   };
-  requireValue(root.images.reduce((bytes, image) => bytes + Buffer.byteLength(image.data, 'base64'), 0) <= 8 * 1024 ** 2, '画像は合計8MiBまでです。');
+  requireValue(root.images.reduce((bytes, image) => bytes + Buffer.byteLength(image.data, 'base64'), 0) <= maxImageBytes, inputErrors.imageSize);
   requireValue(root.text || root.articles.length || root.images.length, '文章、記事、画像のいずれかを入力してください。');
   return root;
 }
@@ -167,12 +168,12 @@ export class Store {
     requireValue(thread.status !== 'streaming', '回答の完了を待ってください。', 409);
     const first = this.db.prepare("SELECT text FROM messages WHERE themeId=? AND participantId=? AND role='assistant' ORDER BY rowid LIMIT 1").get(themeId, participantId);
     requireValue(first?.text.trim(), '最初の回答を再試行してから返信してください。', 409);
-    const text = string(body.text, 100_000, '返信を入力してください。').trim();
+    const text = string(body.text, maxTextChars, '返信を入力してください。').trim();
     let quote = null;
     if (body.quote != null) {
       const { messageId, text: excerpt } = body.quote;
       string(messageId, 64, '引用元を確認してください。');
-      string(excerpt, 100_000, '引用する箇所を選んでください。');
+      string(excerpt, maxTextChars, '引用する箇所を選んでください。');
       const source = this.db.prepare("SELECT text FROM messages WHERE id=? AND themeId=? AND participantId=? AND role='assistant'").get(messageId, themeId, participantId);
       requireValue(source?.text.includes(excerpt), '引用はこの相手の回答から選んでください。');
       quote = { messageId, text: excerpt };

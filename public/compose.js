@@ -1,7 +1,6 @@
 import { api, articleUrls, badge, esc, imageUrl, link } from './view.js';
 
-const imageTypes = ['image/png', 'image/jpeg', 'image/webp'];
-const imageLimit = 8 * 1024 * 1024;
+import { imageTypes, inputErrors, maxArticles, maxImageBytes, maxImages, maxTextChars } from './input-policy.js';
 
 export function homeDraft() {
   return { text: '', articles: new Map(), images: [], participants: null, busy: false };
@@ -26,8 +25,8 @@ export function compose(page, providers, draft, onCreated, notify) {
     <form class="new-post">
       <label class="field-label" for="theme-input">新しいテーマ</label>
       <div class="writing-box">
-        <textarea id="theme-input" rows="6" maxlength="100000" placeholder="気になったこと、みんなに聞いてみたいこと…">${esc(draft.text)}</textarea>
-        <div class="attach-tools"><label class="file-button"><span aria-hidden="true">＋</span> 画像を添付<input type="file" multiple accept="image/png,image/jpeg,image/webp"></label><span class="input-hint">記事のURL・画像の貼り付けも可</span></div>
+        <textarea id="theme-input" rows="6" maxlength="${maxTextChars}" placeholder="気になったこと、みんなに聞いてみたいこと…">${esc(draft.text)}</textarea>
+        <div class="attach-tools"><label class="file-button"><span aria-hidden="true">＋</span> 画像を添付<input type="file" multiple accept="${imageTypes.join(',')}"></label><span class="input-hint">記事のURL・画像の貼り付けも可</span></div>
       </div>
       <div class="assets"></div>
       <fieldset class="participant-field"><legend>誰に聞く？</legend><div class="chips">${providers.map(p =>
@@ -53,7 +52,7 @@ export function compose(page, providers, draft, onCreated, notify) {
       `<div class="thumb"><img alt="${esc(image.name)}" src="${imageUrl(image)}"><button data-remove="${i}" type="button" aria-label="画像を外す">×</button></div>`
     ).join('') + '</div>' : '') + [...draft.articles].map(([url, entry]) => {
       const action = entry.error ? `<p class="error">${esc(entry.error)} 本文または画像で補えます。</p>
-        <textarea class="fallback" data-fallback="${esc(url)}" placeholder="記事本文を貼り付ける" aria-label="記事本文">${esc(entry.fallback || '')}</textarea>
+        <textarea maxlength="${maxTextChars}" class="fallback" data-fallback="${esc(url)}" placeholder="記事本文を貼り付ける" aria-label="記事本文">${esc(entry.fallback || '')}</textarea>
         <div class="asset-actions"><button type="button" class="text-action" data-retry="${esc(url)}">再取得</button>
         <label><input type="checkbox" data-skip="${esc(url)}" ${entry.skip ? 'checked' : ''}> 本文なしで続ける</label></div>` : '';
       const preview = entry.value ? `<details><summary>取得した本文</summary><p>${esc(entry.value.text)}</p></details>` : '';
@@ -75,7 +74,7 @@ export function compose(page, providers, draft, onCreated, notify) {
   async function syncArticles() {
     const urls = articleUrls(draft.text);
     for (const url of draft.articles.keys()) if (!urls.includes(url)) draft.articles.delete(url);
-    for (const url of urls.slice(0, 8)) {
+    for (const url of urls.slice(0, maxArticles)) {
       if (!draft.articles.has(url)) {
         const entry = {};
         draft.articles.set(url, entry);
@@ -92,9 +91,9 @@ export function compose(page, providers, draft, onCreated, notify) {
     readingImages = true;
     refreshButton();
     try {
-      if (files.some(file => !imageTypes.includes(file.type))) throw new Error('PNG・JPEG・WebPの画像を選んでください。');
-      if (draft.images.length + files.length > 4) throw new Error('画像は4枚まで添付できます。');
-      if ([...draft.images, ...files].reduce((total, image) => total + image.size, 0) > imageLimit) throw new Error('画像の合計サイズは8 MBまでです。');
+      if (files.some(file => !imageTypes.includes(file.type))) throw new Error(inputErrors.imageType);
+      if (draft.images.length + files.length > maxImages) throw new Error(inputErrors.images);
+      if ([...draft.images, ...files].reduce((total, image) => total + image.size, 0) > maxImageBytes) throw new Error(inputErrors.imageSize);
       draft.images.push(...await Promise.all(files.map(readImage)));
       renderAssets();
     } catch (err) { notify(err.message); }
@@ -139,7 +138,7 @@ export function compose(page, providers, draft, onCreated, notify) {
     form.inert = true;
     refreshButton();
     try {
-      if (articleUrls(draft.text).length > 8) throw new Error('ひとつのテーマに含める記事は8件までです。');
+      if (articleUrls(draft.text).length > maxArticles) throw new Error(inputErrors.articles);
       await syncArticles();
       const articles = [];
       for (const [url, entry] of draft.articles) {

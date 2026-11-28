@@ -14,6 +14,8 @@ test('model formatting never turns raw HTML or script URLs into executable marku
   assert.doesNotMatch(rendered, /<img|href="javascript:/);
   assert.equal(safeUrl('file:///etc/passwd'), '');
   assert.equal(imageUrl({ type: 'image/svg+xml', data: 'AAAA' }), '');
+  assert.equal(imageUrl({ type: 'image/gif', data: 'AAAA' }), '');
+  assert.equal(imageUrl({ type: 'image/webp', data: 'AAAA' }), 'data:image/webp;base64,AAAA');
 });
 
 test('formatted selections resolve to an exact slice of the original reply', () => {

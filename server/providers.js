@@ -2,10 +2,10 @@ import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { imageExtensions, inputErrors } from '../public/input-policy.js';
 import { providerError, runEvents } from './providers/process.js';
 
 const names = {chatgpt:'ChatGPT', claude:'Claude', agy:'agy', grok:'Grok'};
-const extension = {'image/png':'png','image/jpeg':'jpg','image/webp':'webp','image/gif':'gif'};
 const cursorWorker = fileURLToPath(new URL('./providers/cursor-worker.js', import.meta.url));
 const maxDurationMs = 5 * 60_000;
 
@@ -29,8 +29,8 @@ function promptFor({root, memory, history}) {
 async function saveImages(images, cwd) {
   const directory = await realpath(cwd);
   return Promise.all(images.map(async ({type,data}, index) => {
-    if (!Object.hasOwn(extension, type)) throw new Error('この画像形式には対応していません。PNGまたはJPEGで添付してください。');
-    const path = join(directory, `image-${index + 1}.${extension[type]}`);
+    if (!Object.hasOwn(imageExtensions, type)) throw new Error(inputErrors.imageType);
+    const path = join(directory, `image-${index + 1}.${imageExtensions[type]}`);
     await writeFile(path, Buffer.from(data, 'base64'), {mode:0o600});
     return path;
   }));
