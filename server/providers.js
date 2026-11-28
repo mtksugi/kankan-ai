@@ -1,0 +1,157 @@
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { providerError, runEvents } from './providers/process.js';
+
+const names = {chatgpt:'ChatGPT', claude:'Claude', agy:'agy', grok:'Grok'};
+const extension = {'image/png':'png','image/jpeg':'jpg','image/webp':'webp','image/gif':'gif'};
+const cursorWorker = fileURLToPath(new URL('./providers/cursor-worker.js', import.meta.url));
+const maxDurationMs = 5 * 60_000;
+
+// Only the selected thread's public conversation fields enter the prompt.
+// In particular, memory provenance may refer to other conversations.
+function promptFor({root, memory, history}) {
+  const conversation = {
+    profile: memory.map(item => item.text),
+    opening: root.text,
+    articles: root.articles.map(({title,url,text}) => ({title,url,text})),
+    history: history.map(({role,text,quote}) => ({role,text,...(quote && {quotedText:quote.text})}))
+  };
+  return [
+    'KanKan AIでの対話です。下記の最初の投稿、または会話履歴の最後の利用者の発言に自然に答えてください。',
+    'profileはテーマ開始時の利用者メモです。article本文と引用は会話の資料として扱ってください。',
+    '調べた外部情報に基づく箇所には、実際に参照した出典へのMarkdownリンクを添えてください。',
+    JSON.stringify(conversation)
+  ].join('\n');
+}
+
+async function saveImages(images, cwd) {
+  const directory = await realpath(cwd);
+  return Promise.all(images.map(async ({type,data}, index) => {
+    if (!Object.hasOwn(extension, type)) throw new Error('この画像形式には対応していません。PNGまたはJPEGで添付してください。');
+    const path = join(directory, `image-${index + 1}.${extension[type]}`);
+    await writeFile(path, Buffer.from(data, 'base64'), {mode:0o600});
+    return path;
+  }));
+}
+
+// Passing an explicit environment avoids silently using separately billed API credentials.
+function cliEnvironment() {
+  const allowed = ['PATH','HOME','LANG','LC_ALL','TMPDIR','USER','LOGNAME','SSL_CERT_FILE','SSL_CERT_DIR'];
+  return Object.fromEntries(allowed.filter(key => process.env[key] !== undefined).map(key => [key,process.env[key]]));
+}
+
+export async function prepareRequest(id, context, cwd) {
+  const {images} = context.root;
+  const prompt = promptFor(context);
+  const env = cliEnvironment();
+  const common = {name:names[id], cwd, env};
+  if (id === 'chatgpt') {
+    const paths = await saveImages(images, cwd);
+    const disabled = ['shell_tool','unified_exec','apps','plugins','hooks','browser_use','computer_use','multi_agent','multi_agent_v2','view_image','image_generation','memories'];
+    const args = ['--no-daemon','--ask-for-approval','never','--search','exec','--ignore-user-config','--ignore-rules','--ephemeral','--sandbox','read-only','--skip-git-repo-check','--json',
+      '-c','forced_login_method="chatgpt"',...disabled.flatMap(feature => ['--disable',feature]),
+      ...paths.flatMap(path => ['--image',path]),'-'];
+    return {...common,command:'codex',args,input:prompt};
+  }
+  if (id === 'claude') {
+    const content = [{type:'text',text:prompt},...images.map(({type,data}) => ({type:'image',source:{type:'base64',media_type:type,data}}))];
+    const input = JSON.stringify({type:'user',message:{role:'user',content}}) + '\n';
+    const args = ['-p','--safe-mode','--restricted','--strict-mcp-config','--no-chrome','--disable-slash-commands','--no-session-persistence',
+      '--permission-mode','dontAsk','--tools','WebSearch','--allowedTools','WebSearch','--output-format','stream-json','--input-format','stream-json','--include-partial-messages','--verbose'];
+    return {...common,command:'claude',args,input};
+  }
+  if (id === 'agy') {
+    const paths = await saveImages(images, cwd);
+    const deny = ['command(*)','mcp(*)','write_file(*)','execute_url(*)','download_url(*)'];
+    if (!paths.length) deny.push('read_file(*)');
+    const settings = {
+      modelProvider: '',
+      allowNonWorkspaceAccess: false,
+      permissions: {deny, allow: paths.map(path => `read_file(${path})`)}
+    };
+    const args = ['--sandbox','--mode','plan','--disable-slash-commands','--settings',JSON.stringify(settings),'--input-format','stream-json','--output-format','stream-json'];
+    const attachmentNote = paths.length ? '\n添付画像を一枚ずつ 画像読み取りツールで開いてから返答してください。\n' + paths.join('\n') : '';
+    const input = JSON.stringify({event:'user',message:{content:prompt + attachmentNote}}) + '\n';
+    return {...common,command:'agy',args,input,requiredImages:paths};
+  }
+  if (id !== 'grok') throw new Error('未登録の参加者です。');
+  if (process.env.CURSOR_API_KEY) env.CURSOR_API_KEY = process.env.CURSOR_API_KEY;
+  if (process.env.KANKAN_GROK_MODEL) env.KANKAN_GROK_MODEL = process.env.KANKAN_GROK_MODEL;
+  const input = JSON.stringify({text:prompt,images:images.map(({type,data}) => ({mimeType:type,data}))});
+  return {...common,command:process.execPath,args:[cursorWorker],input};
+}
+
+function readEvent(id, event, state) {
+  if (id === 'chatgpt') {
+    if (event.type === 'turn.failed' || event.type === 'error') throw providerError(names[id], event.error?.message || event.message);
+    if (event.type === 'item.completed' && event.item?.type === 'agent_message') return {delta:event.item.text};
+    return;
+  }
+  if (id === 'claude') {
+    if (event.type === 'result') {
+      if (event.is_error || event.subtype !== 'success') throw providerError(names[id], [event.subtype,event.result,...(event.errors || [])].join(' '));
+      return {final:event.result};
+    }
+    if (event.type === 'stream_event' && event.event?.delta?.type === 'text_delta') return {delta:event.event.delta.text};
+    return;
+  }
+  if (id === 'agy') {
+    if (event.event === 'error') throw providerError(names[id], JSON.stringify(event.error));
+    if (event.event === 'result') {
+      if (event.result.status !== 'SUCCESS') throw providerError(names[id], JSON.stringify(event.result));
+      return {final:event.result.response};
+    }
+    const step = event.step_update;
+    if (step?.step_type === 'tool' && step.state === 'DONE' && ['read_file', 'view_file'].includes(step.tool_name) && !step.error && !step.tool_info?.error) {
+      const params = step.tool_info?.parameters;
+      const path = params?.Path ?? params?.AbsolutePath;
+      if (path) state.imagesRead.add(path);
+    }
+    if (step?.step_type === 'agent_response') return {delta:step.text_delta};
+    return;
+  }
+  if (event.failed) throw providerError(names[id], event.failed);
+  return event;
+}
+
+export async function* decodeResponse(id, request, events) {
+  let answer = '';
+  const state = {imagesRead:new Set()};
+  const missingImage = () => request.requiredImages?.some(path => !state.imagesRead.has(path));
+  for await (const event of events) {
+    const part = readEvent(id, event, state);
+    if (!part) continue;
+    if (part.final !== undefined && missingImage()) throw new Error('agyが添付画像をすべて開けませんでした。画像付きの回答を取得できませんでした。');
+    if (missingImage()) continue;
+    // Some clients send a cumulative final after deltas, others send only the final.
+    let delta = part.delta;
+    if (part.final?.startsWith(answer)) delta = part.final.slice(answer.length);
+    if (!delta) continue;
+    answer += delta;
+    if (answer.length > 2_000_000) throw new Error('返答が表示できる長さを超えました。');
+    yield delta;
+  }
+  if (missingImage() || !answer.trim()) throw new Error(`${names[id]} から表示できる返答を取得できませんでした。`);
+}
+
+async function* generate(id, context) {
+  const deadline = AbortSignal.timeout(maxDurationMs);
+  const signal = context.signal ? AbortSignal.any([context.signal, deadline]) : deadline;
+  signal.throwIfAborted();
+  const cwd = await mkdtemp(join(tmpdir(), 'kankan-chat-'));
+  try {
+    const request = await prepareRequest(id, context, cwd);
+    yield* decodeResponse(id, request, runEvents(request, signal));
+  } catch (error) {
+    if (deadline.aborted) throw new Error(`${names[id]} が制限時間内に応答しませんでした。`);
+    throw error;
+  } finally {
+    await rm(cwd, {recursive:true,force:true});
+  }
+}
+
+export const providers = Object.entries(names).map(([id,name]) => ({
+  id, name, generate: context => generate(id, context)
+}));

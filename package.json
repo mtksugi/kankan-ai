@@ -3,10 +3,15 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=24.0.0" },
+  "engines": {
+    "node": ">=24.0.0"
+  },
   "scripts": {
     "start": "node server/main.js",
     "dev": "node --watch server/main.js",
     "test": "node --test tests/*.js"
+  },
+  "dependencies": {
+    "@cursor/sdk": "1.5.2"
   }
 }

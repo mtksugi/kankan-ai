@@ -1,0 +1,89 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp, readFile, realpath, rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {prepareRequest, decodeResponse} from '../server/providers.js';
+import {runEvents} from '../server/providers/process.js';
+
+const context = {
+  root: {text:'topic',articles:[{url:'https://example.org',title:'title',text:'article'}],
+    images:[{name:'../../wrong.png',type:'image/png',data:'aW1hZ2U='}]},
+  history:[{role:'user',text:'answer me',quote:{text:'selected quote',messageId:'x'}}],
+  memory:[{text:'shared profile',sources:[{text:'other thread private text'}]}]
+};
+
+test('only public fields of the selected history and frozen profile enter provider input', async t => {
+  const dir = await mkdtemp(join(tmpdir(),'kankan-test-'));
+  t.after(() => rm(dir,{recursive:true,force:true}));
+  const codex = await prepareRequest('chatgpt',context,dir);
+  assert.match(codex.input,/selected quote/);
+  assert.match(codex.input,/shared profile/);
+  assert.doesNotMatch(codex.input,/other thread private text/);
+  assert.equal(codex.env.OPENAI_API_KEY,undefined);
+  assert.equal((await readFile(codex.args[codex.args.indexOf('--image')+1])).toString(),'image');
+  assert.ok(codex.args.includes('forced_login_method="chatgpt"'));
+
+  const claude = await prepareRequest('claude',context,dir);
+  const blocks = JSON.parse(claude.input).message.content;
+  assert.equal(blocks[1].source.data,context.root.images[0].data);
+  assert.match(blocks[0].text,/article/);
+  assert.ok(claude.args.includes('--safe-mode'));
+  assert.doesNotMatch(claude.input,/other thread private text/);
+  assert.equal(claude.env.ANTHROPIC_API_KEY,undefined);
+
+  const agy = await prepareRequest('agy',context,dir);
+  assert.deepEqual(agy.requiredImages,[join(await realpath(dir),'image-1.png')]);
+  assert.equal(JSON.parse(agy.input).event,'user');
+  const policy = JSON.parse(agy.args[agy.args.indexOf('--settings')+1]);
+  assert.equal(policy.allowNonWorkspaceAccess,false);
+  assert.ok(policy.permissions.deny.includes('command(*)'));
+});
+
+const chunks = stream => Array.fromAsync(stream);
+test('provider transcripts exclude thinking/tools and emit each answer once', async () => {
+  const inputs = {
+    chatgpt:[{type:'item.completed',item:{type:'reasoning',text:'private'}},{type:'item.completed',item:{type:'agent_message',text:'hello'}}],
+    agy:[{event:'step_update',step_update:{step_type:'agent_response',text_delta:'he'}},{event:'result',result:{status:'SUCCESS',response:'hello'}}],
+    claude:[{type:'stream_event',event:{delta:{type:'thinking_delta',thinking:'private'}}},{type:'stream_event',event:{delta:{type:'text_delta',text:'he'}}},{type:'result',subtype:'success',result:'hello'}],
+    grok:[{delta:'he'},{delta:'llo'},{final:'hello'}]
+  };
+  for (const [id,events] of Object.entries(inputs)) {
+    assert.equal((await chunks(decodeResponse(id,{},events))).join(''),'hello');
+  }
+});
+
+test('agy image guidance requires the CLI to actually open every supplied image', async () => {
+  const request = {requiredImages:['/tmp/one.png','/tmp/two.png']};
+  const done = {event:'result',result:{status:'SUCCESS',response:'seen'}};
+  const viewed = path => ({event:'step_update',step_update:{step_type:'tool',state:'DONE',tool_name:'view_file',tool_info:{parameters:{AbsolutePath:path}}}});
+  await assert.rejects(chunks(decodeResponse('agy',request,[viewed('/tmp/one.png'),done])),/画像/);
+  const liveRead = {event:'step_update',step_update:{step_type:'tool',state:'DONE',tool_name:'read_file',tool_info:{parameters:{Path:'/tmp/two.png'}}}};
+  assert.deepEqual(await chunks(decodeResponse('agy',request,[viewed('/tmp/one.png'),liveRead,done])),['seen']);
+});
+
+test('quota errors are classified without storing diagnostic contents', async () => {
+  const events = [{type:'result',subtype:'error_during_execution',errors:['429 private-token']}];
+  await assert.rejects(chunks(decodeResponse('claude',{},events)), error => error.code === 'quota' && !error.message.includes('private-token'));
+});
+
+function runNode(code, signal = new AbortController().signal) {
+  return runEvents({command:process.execPath,args:['-e',code],name:'fixture',env:{},cwd:tmpdir(),input:''},signal);
+}
+test('JSONL handles UTF-8 and incomplete lines across real process chunks', async () => {
+  const code = 'const b=Buffer.from(JSON.stringify({text:"日本語"}));process.stdout.write(b.subarray(0,10));setTimeout(()=>process.stdout.write(b.subarray(10)),30);';
+  assert.deepEqual(await chunks(runNode(code)),[{text:'日本語'}]);
+});
+
+test('timeouts cancel a process that ignores SIGTERM and emits no complete events', async () => {
+  const signal = AbortSignal.timeout(150);
+  const child = runNode('process.on("SIGTERM",()=>{}); setInterval(()=>{},1000);',signal);
+  await assert.rejects(chunks(child), error => error.name === 'TimeoutError');
+});
+
+test('a process failure after partial output is reported', async () => {
+  const child = runNode('console.log(JSON.stringify({delta:"part"}));console.error("rate limit");process.exitCode=1;');
+  const iter = child[Symbol.asyncIterator]();
+  assert.deepEqual((await iter.next()).value,{delta:'part'});
+  await assert.rejects(iter.next(),error => error.code === 'quota');
+});
