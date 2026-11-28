@@ -4,6 +4,7 @@ import { maxTextChars } from './input-policy.js';
 import { compose, homeDraft, submitWithShortcut } from './compose.js';
 
 import { sideChat } from './side-chat.js';
+import { showUsage } from './usage.js';
 import { answerModelLabel, showSettings } from './model-settings.js';
 import { bindThemeActions, themeActionsButton } from './theme-actions.js';
 
@@ -17,6 +18,7 @@ let themes = [];
 let draft = homeDraft();
 let screen;
 let current;
+let closeUsage;
 let revision = 0;
 let noticeTimer;
 const replyDrafts = new Map();
@@ -92,7 +94,7 @@ function crumbs(label, href) {
 function parseRoute() {
   const [view, id, pid, messageId] = location.hash.slice(1).split('/').slice(1).map(decodeURIComponent);
   if (view === 'theme' && id) return { view, id, pid, messageId };
-  return { view: ['memory', 'settings'].includes(view) ? view : 'home' };
+  return { view: ['memory', 'settings', 'usage'].includes(view) ? view : 'home' };
 }
 
 function materials(root) {
@@ -383,6 +385,8 @@ function memoryView(memories) {
 
 async function navigate() {
   side.close(false);
+  closeUsage?.();
+  closeUsage = null;
   if (screen?.pid && current) readingPositions.set(route(screen.id, screen.pid), window.scrollY);
   const version = ++revision;
   const wasSwitching = participantNav.contains(document.activeElement);
@@ -406,7 +410,10 @@ async function navigate() {
       }, notify);
     } else {
       page.innerHTML = '<p class="muted">読み込み中…</p>';
-      if (screen.view === 'settings') {
+      if (screen.view === 'usage') {
+        crumbs('利用枠');
+        closeUsage = showUsage(page, providers);
+      } else if (screen.view === 'settings') {
         const [settings, sideSetting] = await Promise.all([api('settings/models'), api('settings/side')]);
         if (version === revision) { crumbs('設定'); showSettings(page, settings, notify, sideSetting); }
       } else if (screen.view === 'memory') {

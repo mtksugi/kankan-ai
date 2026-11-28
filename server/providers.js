@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { imageExtensions, inputErrors } from '../public/input-policy.js';
-import { providerError, runEvents } from './providers/process.js';
+import { cliEnvironment, providerError, runEvents } from './providers/process.js';
 
 const names = {chatgpt:'ChatGPT', claude:'Claude', agy:'agy', grok:'Grok'};
 const modelSuggestions = {
@@ -41,12 +41,6 @@ async function saveImages(images, cwd) {
     await writeFile(path, Buffer.from(data, 'base64'), {mode:0o600});
     return path;
   }));
-}
-
-// Passing an explicit environment avoids silently using separately billed API credentials.
-function cliEnvironment() {
-  const allowed = ['PATH','HOME','LANG','LC_ALL','TMPDIR','USER','LOGNAME','SSL_CERT_FILE','SSL_CERT_DIR'];
-  return Object.fromEntries(allowed.filter(key => process.env[key] !== undefined).map(key => [key,process.env[key]]));
 }
 
 export async function prepareRequest(id, context, cwd) {

@@ -135,3 +135,18 @@ test('only Claude answer reports supply model identity', async () => {
   assert.deepEqual(await chunks(decodeResponse('claude', {}, events, value => reported.push(value))), ['ok']);
   assert.deepEqual(reported, ['snapshot']);
 });
+
+test('interactive JSONL client can wait for initialization and stop a long-lived process after its reply', async () => {
+  const script = [
+    'const readline = require("node:readline").createInterface({ input: process.stdin });',
+    'readline.on("line", line => console.log(JSON.stringify({ack: JSON.parse(line).step})));'
+  ].join('\n');
+  const request = { name: 'fixture', command: process.execPath, args: ['-e', script], cwd: tmpdir(), env: {},
+    input: '{"step":1}\n', nextInput: event => event.ack === 1 ? '{"step":2}\n' : undefined };
+  const seen = [];
+  for await (const event of runEvents(request, AbortSignal.timeout(2000))) {
+    seen.push(event.ack);
+    if (event.ack === 2) break;
+  }
+  assert.deepEqual(seen, [1, 2]);
+});
