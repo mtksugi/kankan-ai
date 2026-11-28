@@ -83,6 +83,27 @@ export async function prepareRequest(id, context, cwd) {
   return {...common,command:process.execPath,args:[cursorWorker],input};
 }
 
+function citationUrl(value) {
+  if (typeof value !== 'string' || !URL.canParse(value)) return;
+  const url = new URL(value);
+  if (['https:', 'http:'].includes(url.protocol) && !url.username && !url.password) return url.href;
+}
+
+function collectClaudeCitations(event, sources) {
+  const wire = event.event;
+  const blocks = event.type === 'assistant' ? event.message?.content : [wire?.content_block];
+  const citations = [];
+  for (const block of blocks || []) {
+    if (block?.type === 'text' && Array.isArray(block.citations)) citations.push(...block.citations);
+  }
+  if (wire?.delta?.type === 'citations_delta') citations.push(wire.delta.citation);
+  for (const citation of citations) {
+    if (citation?.type !== 'web_search_result_location') continue;
+    const url = citationUrl(citation.url);
+    if (url) sources.add(url);
+  }
+}
+
 function readEvent(id, event, state) {
   if (id === 'chatgpt') {
     if (event.type === 'turn.failed' || event.type === 'error') throw providerError(names[id], event.error?.message || event.message);
@@ -90,6 +111,7 @@ function readEvent(id, event, state) {
     return;
   }
   if (id === 'claude') {
+    collectClaudeCitations(event, state.citations);
     if (event.type === 'result') {
       if (event.is_error || event.subtype !== 'success') throw providerError(names[id], [event.subtype,event.result,...(event.errors || [])].join(' '));
       return {final:event.result};
@@ -118,7 +140,7 @@ function readEvent(id, event, state) {
 
 export async function* decodeResponse(id, request, events) {
   let answer = '';
-  const state = {imagesRead:new Set()};
+  const state = {imagesRead:new Set(), citations:new Set()};
   const missingImage = () => request.requiredImages?.some(path => !state.imagesRead.has(path));
   for await (const event of events) {
     const part = readEvent(id, event, state);
@@ -134,6 +156,14 @@ export async function* decodeResponse(id, request, events) {
     yield delta;
   }
   if (missingImage() || !answer.trim()) throw new Error(`${names[id]} から表示できる返答を取得できませんでした。`);
+  if (state.citations.size) {
+    // Remove citations already present as bare URLs or Markdown destinations.
+    for (const [href] of answer.matchAll(/https?:\/\/[^\s<>"「」『』。、）]+/gu)) {
+      state.citations.delete(citationUrl(href));
+      state.citations.delete(citationUrl(href.replace(/[).,;!]+$/g, '')));
+    }
+    if (state.citations.size) yield '\n\n出典\n\n' + [...state.citations].map(url => '- ' + url).join('\n');
+  }
 }
 
 async function* generate(id, context) {

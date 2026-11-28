@@ -87,3 +87,20 @@ test('a process failure after partial output is reported', async () => {
   assert.deepEqual((await iter.next()).value,{delta:'part'});
   await assert.rejects(iter.next(),error => error.code === 'quota');
 });
+
+test('Claude stream and completed blocks preserve only cited, safe source URLs once', async () => {
+  const source = url => ({type:'web_search_result_location',url,title:'Source'});
+  const text = '根拠は [提出資料](https://example.org/already) にある。';
+  const events = [
+    {type:'stream_event',event:{delta:{type:'text_delta',text}}},
+    {type:'stream_event',event:{delta:{type:'citations_delta',citation:source('https://EXAMPLE.ORG/paper')}}},
+    {type:'assistant',message:{content:[
+      {type:'text',text,citations:[source('https://example.org/paper'),source('https://example.org/news'),source('https://example.org/already'),
+        source('javascript:void(0)'),source('https://user:password@example.org/private')]},
+      {type:'web_search_tool_result',content:[{type:'web_search_result',url:'https://example.org/not-cited'}]}
+    ]}},
+    {type:'result',subtype:'success',result:text}
+  ];
+  const answer = (await chunks(decodeResponse('claude',{},events))).join('');
+  assert.equal(answer,text + '\n\n出典\n\n- https://example.org/paper\n- https://example.org/news');
+});
