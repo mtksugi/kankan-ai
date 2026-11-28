@@ -10,6 +10,12 @@ export function requireValue(value, message, status = 400) {
   if (!value) throw Object.assign(new Error(message), { status });
 }
 
+export function validateModel(model) {
+  if (model === null) return;
+  requireValue(typeof model === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/u.test(model),
+      'モデルIDは128文字以内の半角英数字・ピリオド・ハイフン・下線・コロン・スラッシュで入力してください。');
+}
+
 function string(value, max, label, optional = false) {
   requireValue(typeof value === 'string' && value.length <= max && (optional || value.trim()), label);
   return value;
@@ -81,6 +87,9 @@ export class Store {
       CREATE INDEX IF NOT EXISTS message_thread ON messages(themeId,participantId);
       CREATE TABLE IF NOT EXISTS model_preferences (
         participantId TEXT PRIMARY KEY, model TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS side_settings (
+        id INTEGER PRIMARY KEY CHECK(id = 1), providerId TEXT NOT NULL, model TEXT
       );
       CREATE TABLE IF NOT EXISTS answer_models (
         messageId TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE, requested TEXT, actual TEXT
@@ -173,17 +182,26 @@ export class Store {
     return row;
   }
 
+  sideSetting() {
+    return this.db.prepare('SELECT providerId,model FROM side_settings WHERE id=1').get() || { providerId: 'chatgpt', model: null };
+  }
+
+  setSideSetting(providerId, model) {
+    validateModel(model);
+    this.db.prepare('INSERT INTO side_settings VALUES (1,?,?) ON CONFLICT(id) DO UPDATE SET providerId=excluded.providerId, model=excluded.model').run(providerId, model);
+  }
+
   preferredModel(participantId) {
     return this.db.prepare('SELECT model FROM model_preferences WHERE participantId=?').get(participantId)?.model ?? null;
   }
 
   setPreferredModel(participantId, model) {
+    validateModel(model);
     if (model === null) {
       this.db.prepare('DELETE FROM model_preferences WHERE participantId=?').run(participantId);
       return;
     }
-    requireValue(typeof model === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/u.test(model),
-      'モデルIDは128文字以内の半角英数字・ピリオド・ハイフン・下線・コロン・スラッシュで入力してください。');
+
     this.db.prepare('INSERT INTO model_preferences VALUES (?,?) ON CONFLICT(participantId) DO UPDATE SET model=excluded.model').run(participantId, model);
   }
 

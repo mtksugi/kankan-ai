@@ -7,7 +7,7 @@ export function submitWithShortcut(event) {
   if (event.key !== 'Enter' || !event.ctrlKey || event.shiftKey || event.altKey || event.metaKey ||
       event.isComposing || event.keyCode === 229 || event.repeat) return;
   const input = event.target;
-  if (!input.matches('#theme-input, #reply-text')) return;
+  if (!input.matches('#theme-input, #reply-text, #side-question')) return;
   const send = input.form?.querySelector('button.primary');
   if (!send || send.disabled || input.readOnly || input.closest('[inert]')) return;
   event.preventDefault();

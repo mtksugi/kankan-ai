@@ -1,6 +1,7 @@
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { fetchArticle } from './articles.js';
+import { sideContext, streamSideReply } from './side-chat.js';
 import { requireValue, Store } from './store.js';
 
 const publicDir = new URL('../public/', import.meta.url);
@@ -166,6 +167,7 @@ export function createApp({ dbPath, providers, learn = () => {} }) {
         return;
       }
       if (path === '/api/providers') return json(res, 200, providers.map(({ id, name }) => ({ id, name })));
+      if (path === '/api/settings/side') return json(res, 200, store.sideSetting());
       if (path === '/api/settings/models') return json(res, 200, providers.map(modelSetting));
       if (path === '/api/memories') return json(res, 200, store.memories());
       if (path === '/api/themes') return json(res, 200, store.listThemes());
@@ -174,6 +176,24 @@ export function createApp({ dbPath, providers, learn = () => {} }) {
     }
 
     const body = method === 'POST' || method === 'PATCH' ? await jsonBody(req) : {};
+    if (path === '/api/settings/side' && method === 'PATCH') {
+      const provider = participant(body.providerId);
+      store.setSideSetting(provider.id, body.model);
+      return json(res, 200, store.sideSetting());
+    }
+    const side = path.match(/^\/api\/themes\/([\w-]+)\/side$/);
+    if (side && method === 'POST') {
+      const themeId = side[1];
+      store.themeRow(themeId, 'id');
+      const provider = participant(body.providerId);
+      const context = sideContext(body);
+      const key = Symbol();
+      const controller = new AbortController();
+      const done = streamSideReply(res, provider, context, controller);
+      runs.set(key, { controller, done, themeId });
+      try { await done; } finally { runs.delete(key); }
+      return;
+    }
     const modelSettingPath = path.match(/^\/api\/settings\/models\/([\w-]+)$/);
     if (modelSettingPath && method === 'PATCH') {
       const provider = participant(modelSettingPath[1]);

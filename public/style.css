@@ -213,3 +213,27 @@ details summary { color: var(--mute); font-size: 13px; }
   .model-setting { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; padding: 12px; }
   .model-setting label { grid-column: 1 / -1; }
 }
+
+#selection-actions { padding: 3px; white-space: nowrap; }
+#selection-actions button { padding: 6px 12px; font-size: 13px; border-radius: 4px; }
+#selection-actions button + button { border-left: 1px solid #ffffff48; }
+#selection-actions button:hover, #selection-actions button:focus-visible { background: #45513e; }
+#side-chat { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(430px,100vw); height: 100dvh; max-width: 100%; max-height: 100dvh; padding: 0; border: 0; border-left: 1px solid var(--line); background: var(--surface); color: var(--ink); box-shadow: -6px 0 24px #26302215; }
+#side-chat[open] { display: flex; flex-direction: column; }
+#side-chat::backdrop { background: #232c2419; }
+html:has(#side-chat[open]) { overflow: hidden; }
+.side-head, #side-chat form { flex: none; padding: 18px 22px; }
+.side-head { display: flex; align-items: flex-start; justify-content: space-between; border-bottom: 1px solid var(--line); }
+.side-provider { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; font-size: 13px; }
+.side-provider span:not(.badge) { color: var(--mute); font-size: 12px; overflow-wrap: anywhere; }
+.side-lifetime { margin-top: 5px; color: var(--mute); font-size: 12px; }
+.side-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 18px 22px; }
+.side-passage { margin: 0; padding: 8px 12px; border-left: 2px solid #96a789; background: var(--soft); font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.side-turn { margin-top: 18px; }
+.side-turn .prose { font-size: 14px; }
+.side-turn .byline { margin-bottom: 4px; }
+#side-chat form { border-top: 1px solid var(--line); }
+#side-chat form label { display: block; margin-bottom: 5px; font-size: 13px; font-weight: 650; }
+#side-question { border-radius: 7px; border: 1px solid #aeb8a7; padding: 7px 10px; line-height: 1.6; max-height: 27dvh; }
+.side-tools { display: flex; align-items: center; gap: 8px; justify-content: space-between; margin-top: 9px; }
+.side-tools [role=status] { font-size: 12px; color: var(--mute); overflow-wrap: anywhere; }
