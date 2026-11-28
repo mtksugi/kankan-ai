@@ -1,0 +1,173 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { articleText, articleUrl, fetchArticle, isPublicAddress } from '../server/articles.js';
+import { createApp } from '../server/http.js';
+import { Store } from '../server/store.js';
+
+async function listen(options) {
+  const app = createApp(options);
+  await new Promise((resolve, reject) => {
+    app.server.once('error', reject);
+    app.server.listen(0, '127.0.0.1', resolve);
+  });
+  const base = 'http://127.0.0.1:' + app.server.address().port;
+  async function api(path, body, { method = body ? 'POST' : 'GET', status = 200, headers = {} } = {}) {
+    const response = await fetch(base + '/api/' + path, {
+      method, headers: { 'Content-Type': 'application/json', ...headers },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const value = await response.json();
+    assert.equal(response.status, status, JSON.stringify(value).slice(0, 500));
+    return value;
+  }
+  return { ...app, base, api };
+}
+
+async function finished(api, id) {
+  for (let i = 0; i < 60; i++) {
+    const theme = await api('themes/' + id);
+    if (theme.threads.every(thread => thread.status !== 'streaming')) return theme;
+    await delay(10);
+  }
+  assert.fail('generation timed out');
+}
+
+test('article URLs allow only public web addresses and their vetted DNS destinations', async () => {
+  for (const address of ['127.0.0.1', '10.0.0.5', '169.254.169.254', '100.127.0.1', '198.18.0.1', '::1', '::ffff:8.8.8.8', 'fd00::2', '2002::1', '2001:db8::2']) {
+    assert.equal(isPublicAddress(address), false, address);
+  }
+  for (const address of ['1.1.1.1', '2606:4700:4700::1111']) assert.equal(isPublicAddress(address), true);
+  for (const input of ['file:///tmp/page', 'https://user@example.org', 'http://example.org:8080']) assert.throws(() => articleUrl(input));
+  for (const input of ['http://[::1]/', 'http://0x7f000001/']) await assert.rejects(fetchArticle(input), /公開/);
+});
+
+test('saved article text favors the article and excludes navigation and scripts', () => {
+  const markup = '<head><title>8坪 &amp; 今</title></head><main>関連情報<article><p>修理</p>' +
+    '<script>secret()</script><p>と暮らし</p><footer>広告</footer></article></main>';
+  assert.deepEqual(articleText(markup, 'site'), { title: '8坪 & 今', text: '修理\nと暮らし' });
+});
+
+const seed = {
+  text: '最初の問い', articles: [{ url: 'https://example.org/story', title: '記事', text: '同じ本文' }],
+  images: [{ name: 'shot.png', type: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO3Z8ioAAAAASUVORK5CYII=' }],
+};
+
+test('same root and memory snapshot, private histories, quota isolation, quotes, retry, restart', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'kankan-test-'));
+  const contexts = [];
+  let fail = true;
+  const providers = ['a', 'b', 'c'].map(id => ({
+    id, name: id,
+    async *generate(ctx) {
+      contexts.push({ id, ...ctx });
+      if (id === 'b' && fail) throw Object.assign(new Error('limit'), { code: 'quota' });
+      yield '返事 ' + id;
+      yield ' の続き';
+    },
+  }));
+  const options = {
+    providers, dbPath: join(dir, 'data.db'),
+    learn({ db, themeId, participantId, messageId, text }) {
+      db.prepare('INSERT OR IGNORE INTO memories VALUES (?,?,?,?,0)')
+        .run('m-' + text, text, 'explicit', JSON.stringify([{ themeId, participantId, messageId, text }]));
+    },
+  };
+  let app = await listen(options);
+  t.after(async () => { await app.close(); await rm(dir, { recursive: true, force: true }); });
+  const first = await app.api('themes', { ...seed, participants: ['a', 'b'] }, { status: 201 });
+  const path = 'themes/' + first.id;
+  const initial = await finished(app.api, first.id);
+  assert.deepEqual(initial.root, seed);
+  assert.deepEqual(initial.threads.map(thread => thread.status), ['done', 'quota']);
+  assert.deepEqual(contexts[0].memory, []);
+  assert.deepEqual(contexts[0].history, []);
+  fail = false;
+  await app.api(path + '/threads/b/retry', {}, { status: 201 });
+  await finished(app.api, first.id);
+  const original = initial.threads[0].messages[0];
+  const quote = { messageId: original.id, text: '返事' };
+  await app.api(path + '/threads/b/messages', { text: '別の相手', quote }, { status: 400 });
+  await app.api(path + '/threads/a/messages', { text: '秘密の続き', quote }, { status: 201 });
+  await finished(app.api, first.id);
+  await app.api(path + '/threads', { participantId: 'c' }, { status: 201 });
+  const result = await finished(app.api, first.id);
+  assert.deepEqual(result.threads[0].messages[1].quote, quote);
+  assert.deepEqual(contexts.filter(ctx => ctx.id === 'a').at(-1).history.map(msg => msg.text), ['返事 a の続き', '秘密の続き']);
+  assert.deepEqual(contexts.at(-1).root, seed);
+  assert.deepEqual(contexts.at(-1).memory, []);
+  assert.deepEqual(contexts.at(-1).history, []);
+  await app.api(path + '/threads', { participantId: 'c' }, { status: 409 });
+  const memories = await app.api('memories');
+  assert.equal(memories[1].sources[0].messageId, result.threads[0].messages[1].id);
+  const next = await app.api('themes', { text: '次', participants: ['b'] }, { status: 201 });
+  await finished(app.api, next.id);
+  assert.deepEqual(contexts.at(-1).memory, [{ text: seed.text, kind: 'explicit' }, { text: '秘密の続き', kind: 'explicit' }]);
+  await app.close();
+  app = await listen(options);
+  assert.deepEqual(await app.api(path), result);
+});
+
+test('refuses cross-origin requests, invalid participants and oversized or missing assets', async t => {
+  const app = await listen({ dbPath: ':memory:', providers: [{ id: 'a', name: 'A' }] });
+  t.after(() => app.close());
+  await app.api('themes', {}, { status: 403, headers: { Origin: 'https://example.org' } });
+  await app.api('themes', undefined, { status: 403, headers: { 'Sec-Fetch-Site': 'cross-site' } });
+  await app.api('themes', { text: 'hi', participants: ['a', 'unknown'] }, { status: 400 });
+  await app.api('themes', { participants: ['a'] }, { status: 400 });
+  await app.api('themes', { participants: ['a'], images: [{ name: 'x', type: 'image/png', data: 'YWJj' }] }, { status: 400 });
+  assert.deepEqual(await app.api('themes'), []);
+});
+
+test('memory edits, tombstones and recovery after an interrupted run', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'kankan-store-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'db');
+  const store = new Store(path);
+  const { themeId } = store.createTheme(seed);
+  store.addThread(themeId, 'a');
+  assert.throws(() => new Store(path), /すでに起動/);
+  assert.equal(store.thread(themeId, 'a').status, 'streaming');
+  store.db.prepare('INSERT INTO memories VALUES (?,?,?,?,0)').run('memory', 'original', 'explicit', '[]');
+  store.changeMemory('memory', 'edited');
+  assert.equal(store.memories()[0].text, 'edited');
+  store.changeMemory('memory', null);
+  assert.deepEqual(store.memories(), []);
+  store.db.close();
+  const second = new Store(path);
+  try {
+    assert.equal(second.thread(themeId, 'a').status, 'error');
+    second.retry(themeId, 'a');
+    assert.equal(second.thread(themeId, 'a').status, 'streaming');
+  } finally { second.db.close(); }
+});
+
+test('live updates expose partial replies; closing aborts an active run and SSE', async t => {
+  let aborted = false;
+  const provider = { id: 'a', name: 'A', async *generate({ signal }) {
+    yield '先に';
+    yield '読める';
+    await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+    aborted = true;
+    signal.throwIfAborted();
+  } };
+  const app = await listen({ dbPath: ':memory:', providers: [provider] });
+  t.after(() => app.close());
+  const stream = await fetch(app.base + '/api/events');
+  const reader = stream.body.getReader();
+  await reader.read();
+  const theme = await app.api('themes', { text: '開始', participants: ['a'] }, { status: 201 });
+  const event = await reader.read();
+  assert.match(new TextDecoder().decode(event.value), new RegExp(theme.id));
+  await delay(100);
+  const partial = await app.api('themes/' + theme.id + '?omitRoot=1');
+  assert.equal(partial.root, undefined);
+  assert.equal(partial.threads[0].messages[0].text, '先に読める');
+  await app.api('themes/' + theme.id + '/threads/a/messages', { text: '返信' }, { status: 409 });
+  await app.close();
+  assert.equal(aborted, true);
+  await reader.cancel().catch(() => {});
+});

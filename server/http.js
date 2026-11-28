@@ -1,0 +1,233 @@
+import http from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { fetchArticle } from './articles.js';
+import { requireValue, Store } from './store.js';
+
+const publicDir = new URL('../public/', import.meta.url);
+const staticTypes = { html: 'text/html', js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml', png: 'image/png', ico: 'image/x-icon', woff2: 'font/woff2' };
+const maxBody = 14 * 1024 ** 2;
+
+function checkLocal(req) {
+  const host = req.headers.host;
+  const peer = req.socket.remoteAddress;
+  requireValue(peer === '::1' || peer === '127.0.0.1' || peer === '::ffff:127.0.0.1', 'ローカル接続のみ利用できます。', 403);
+  requireValue(/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/i.test(host || ''), 'ホストが一致しません。', 403);
+  const origin = req.headers.origin;
+  requireValue(!origin || origin === 'http://' + host, '送信元が一致しません。', 403);
+  requireValue(req.headers['sec-fetch-site'] !== 'cross-site', '送信元が一致しません。', 403);
+}
+
+async function jsonBody(req) {
+  requireValue(/^application\/json(?:;|$)/i.test(req.headers['content-type'] || ''), 'JSONで送信してください。', 415);
+  requireValue(Number(req.headers['content-length'] || 0) <= maxBody, '投稿が大きすぎます。', 413);
+  let size = 0;
+  const parts = [];
+  for await (const chunk of req) {
+    size += chunk.length;
+    requireValue(size <= maxBody, '投稿が大きすぎます。', 413);
+    parts.push(chunk);
+  }
+  let body;
+  try { body = JSON.parse(Buffer.concat(parts).toString('utf8')); }
+  catch { requireValue(false, 'JSONの形式を確認してください。'); }
+  requireValue(body && typeof body === 'object' && !Array.isArray(body), 'JSONオブジェクトを送信してください。');
+  return body;
+}
+
+function json(res, status, value) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(value));
+}
+
+async function staticAsset(path, res) {
+  const asset = path === '/' ? 'index.html' : path.slice(1);
+  const ext = asset.match(/^[\w-]+\.(html|js|css|svg|png|ico|woff2)$/)?.[1];
+  requireValue(ext, 'ページが見つかりません。', 404);
+  let content;
+  try { content = await readFile(new URL(asset, publicDir)); }
+  catch (error) {
+    if (error.code === 'ENOENT') requireValue(false, 'ページが見つかりません。', 404);
+    throw error;
+  }
+  res.writeHead(200, { 'Content-Type': staticTypes[ext] });
+  res.end(content);
+}
+
+// Start with app.server.listen(port, '127.0.0.1'). await app.close() stops HTTP,
+// disconnects EventSource clients, aborts generators, waits for them, and closes SQLite.
+export function createApp({ dbPath, providers, learn = () => {} }) {
+  const store = new Store(dbPath);
+  const byId = new Map(providers.map(provider => [provider.id, provider]));
+  const clients = new Set();
+  const runs = new Map();
+  const dirty = new Set();
+  let noticeTimer;
+  let closing;
+
+  function announce(themeId) {
+    dirty.add(themeId);
+    if (noticeTimer) return;
+    noticeTimer = setTimeout(() => {
+      for (const themeId of dirty) {
+        const event = 'event: update\ndata: ' + JSON.stringify({ themeId }) + '\n\n';
+        for (const client of clients) {
+          if (client.writableLength > 128_000) client.destroy();
+          else client.write(event);
+        }
+      }
+      dirty.clear();
+      noticeTimer = null;
+    }, 65);
+  }
+
+  function participant(id) {
+    const provider = byId.get(id);
+    requireValue(provider, '参加者を確認してください。');
+    return provider;
+  }
+
+  function launch(themeId, participantId, answerId) {
+    const controller = new AbortController();
+    const done = (async () => {
+      let buffer = '';
+      let lastFlush = 0;
+      let pendingFlush;
+      let received = false;
+      const flush = () => {
+        clearTimeout(pendingFlush);
+        pendingFlush = null;
+        if (!buffer) return;
+        store.append(answerId, buffer);
+        buffer = '';
+        lastFlush = Date.now();
+        announce(themeId);
+      };
+      try {
+        const context = store.context(themeId, participantId, answerId);
+        const provider = participant(participantId);
+        for await (const chunk of provider.generate({ ...context, signal: controller.signal })) {
+          if (!chunk) continue;
+          requireValue(typeof chunk === 'string', '回答の形式が不正です。');
+          buffer += chunk;
+          received = true;
+          const remaining = 65 - (Date.now() - lastFlush);
+          if (remaining <= 0) flush();
+          else pendingFlush ??= setTimeout(flush, remaining);
+        }
+        flush();
+        requireValue(received, '回答が空でした。もう一度お試しください。');
+        store.status(themeId, participantId, 'done');
+      } catch (error) {
+        flush();
+        const quota = error.code === 'quota';
+        store.status(themeId, participantId, quota ? 'quota' : 'error',
+          quota ? '利用上限に達しました。' : String(error.message || '生成を完了できませんでした。').slice(0, 700));
+      } finally {
+        announce(themeId);
+      }
+    })();
+    runs.set(answerId, { controller, done });
+    done.finally(() => runs.delete(answerId));
+    announce(themeId);
+  }
+
+  function remember(themeId, participantId, messageId, text) {
+    if (text) learn({ db: store.db, themeId, participantId, messageId, text });
+  }
+
+  async function route(req, res) {
+    checkLocal(req);
+    const url = new URL(req.url, 'http://localhost');
+    const path = url.pathname;
+    const method = req.method;
+    if (method === 'GET') {
+      if (path === '/api/events') {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream', Connection: 'keep-alive' });
+        res.write(': connected\n\n');
+        clients.add(res);
+        res.on('close', () => clients.delete(res));
+        return;
+      }
+      if (path === '/api/providers') return json(res, 200, providers.map(({ id, name }) => ({ id, name })));
+      if (path === '/api/memories') return json(res, 200, store.memories());
+      if (path === '/api/themes') return json(res, 200, store.listThemes());
+      const theme = path.match(/^\/api\/themes\/([\w-]+)$/);
+      if (theme) return json(res, 200, store.theme(theme[1], url.searchParams.get('omitRoot') === '1'));
+      return staticAsset(path, res);
+    }
+
+    const body = method === 'POST' || method === 'PATCH' ? await jsonBody(req) : {};
+    if (method === 'POST' && path === '/api/articles') {
+      try { return json(res, 200, await fetchArticle(body.url)); }
+      catch { return json(res, 422, { error: '記事を読み込めませんでした。本文を貼るか、スクリーンショットを添えてください。' }); }
+    }
+
+    if (method === 'POST' && path === '/api/themes') {
+      requireValue(Array.isArray(body.participants) && body.participants.length && body.participants.length <= byId.size, '参加者を選んでください。');
+      const ids = [...new Set(body.participants)];
+      ids.forEach(participant);
+      const tasks = [];
+      const themeId = store.transaction(() => {
+        const { themeId, text } = store.createTheme(body);
+        for (const id of ids) tasks.push([themeId, id, store.addThread(themeId, id)]);
+        remember(themeId, null, null, text);
+        return themeId;
+      });
+      for (const task of tasks) launch(...task);
+      return json(res, 201, store.theme(themeId));
+    }
+
+    const thread = path.match(/^\/api\/themes\/([\w-]+)\/threads(?:\/([\w-]+)\/(messages|retry))?$/);
+    if (method === 'POST' && thread) {
+      const [, themeId, pathId, action] = thread;
+      const id = pathId || body.participantId;
+      participant(id);
+      const answerId = store.transaction(() => {
+        if (!action) return store.addThread(themeId, id);
+        if (action === 'retry') return store.retry(themeId, id);
+        const reply = store.reply(themeId, id, body);
+        remember(themeId, id, reply.userId, reply.text);
+        return reply.answerId;
+      });
+      launch(themeId, id, answerId);
+      return json(res, 201, store.theme(themeId));
+    }
+
+    const memory = path.match(/^\/api\/memories\/([\w-]+)$/);
+    if (memory && ['PATCH', 'DELETE'].includes(method)) {
+      if (method === 'PATCH') requireValue(typeof body.text === 'string', 'メモの内容を確認してください。');
+      store.changeMemory(memory[1], method === 'DELETE' ? null : body.text);
+      return json(res, 200, { ok: true });
+    }
+    requireValue(false, 'ページが見つかりません。', 404);
+  }
+
+  const server = http.createServer((req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
+    route(req, res).catch(error => {
+      if (res.destroyed || res.headersSent) return;
+      if (!error.status) console.error('リクエスト処理に失敗しました。', error.name);
+      json(res, error.status || 500, { error: error.status ? error.message : 'サーバーで処理を完了できませんでした。' });
+    });
+  });
+
+  return {
+    server,
+    close() {
+      if (closing) return closing;
+      closing = (async () => {
+        const stopped = server.listening ? new Promise(resolve => server.close(resolve)) : Promise.resolve();
+        for (const client of clients) client.end();
+        server.closeAllConnections();
+        await stopped;
+        for (const { controller } of runs.values()) controller.abort();
+        await Promise.allSettled([...runs.values()].map(run => run.done));
+        clearTimeout(noticeTimer);
+        store.db.close();
+      })();
+      return closing;
+    },
+  };
+}
