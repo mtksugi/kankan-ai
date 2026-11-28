@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { appendQuote, quotesAfterEdit, replyParts } from '../public/quotes.js';
 import { articleUrls, imageUrl, markdown, replyPreview, safeUrl, selectedSource } from '../public/view.js';
 
 test('article inputs accept Japanese prose, deduplicate URLs, and retain balanced parentheses', () => {
@@ -35,4 +36,19 @@ test('overview keeps the first reply anchored through failures and later partial
   assert.deepEqual(replyPreview(thread), { first: '', latest: '次の返事' });
   thread.messages[0].text = '最初の返事';
   assert.deepEqual(replyPreview(thread), { first: '最初の返事', latest: '次の返事' });
+});
+
+test('multiple quotes append after existing prose and keep their source offsets through surrounding edits', () => {
+  const first = { messageId: 'a1', text: 'first line\nsecond line' };
+  const second = { messageId: 'a2', text: '別の観点' };
+  let draft = appendQuote({ text: 'まず一言。', quotes: [] }, first);
+  draft.text += 'ここに賛成。';
+  draft = appendQuote(draft, second);
+  draft.text += 'もう少し聞きたい。';
+  const extra = '追加の一行。\n';
+  const shifted = quotesAfterEdit(draft.text, extra + draft.text, draft.quotes);
+  const parts = replyParts(extra + draft.text, shifted);
+  assert.deepEqual(parts.map(p => p.quote?.messageId || p.text.trim()), ['追加の一行。\nまず一言。', 'a1', 'ここに賛成。', 'a2', 'もう少し聞きたい。']);
+  const editedQuote = draft.text.replace('first line', 'edited');
+  assert.deepEqual(quotesAfterEdit(draft.text, editedQuote, draft.quotes).map(q => q.messageId), ['a2']);
 });

@@ -1,3 +1,4 @@
+import { appendQuote, quotesAfterEdit, replyParts } from './quotes.js';
 import { api, badge, esc, imageUrl, link, markdown, replyPreview, route, selectedSource, userMarkdown } from './view.js';
 import { maxTextChars } from './input-policy.js';
 import { compose, homeDraft, submitWithShortcut } from './compose.js';
@@ -144,22 +145,22 @@ function showThread(theme, pid) {
   page.innerHTML = `<section class="conversation"><a class="back" href="${route(theme.id)}">← みんなの返事</a>
     <header class="conversation-head">${badge(p)}<div><h1>${esc(p.name)}</h1><p>${esc(theme.title)}</p></div></header>
     ${materials(theme.root)}<div id="messages"></div><div id="thread-state" role="status"></div>
-    <form id="reply"><div id="quoting"></div><label for="reply-text">${esc(p.name)} に返信</label>
+    <form id="reply"><label for="reply-text">${esc(p.name)} に返信</label>
       <textarea id="reply-text" rows="3" placeholder="続きを話す…" maxlength="${maxTextChars}"></textarea>
       <div class="reply-tools"><span>返事の一節を選択して引用（⌥Q）</span><button class="primary" aria-keyshortcuts="Control+Enter" title="Ctrl＋Enter で送信">返信する ↗</button></div>
-    </form><button type="button" id="quote-action" class="quote-action" aria-keyshortcuts="Alt+Q" hidden>選択部分を引用</button></section>`;
+    </form><button type="button" id="quote-action" class="quote-action" aria-keyshortcuts="Alt+Q" hidden>返信に引用</button></section>`;
   const form = page.querySelector('#reply');
   const text = form.querySelector('textarea');
   const key = route(theme.id, pid);
-  if (!replyDrafts.has(key)) replyDrafts.set(key, { text: '', quote: null });
+  if (!replyDrafts.has(key)) replyDrafts.set(key, { text: '', quotes: [] });
   const reply = replyDrafts.get(key);
   text.value = reply.text;
-  text.oninput = () => { reply.text = text.value; setSendState(); };
-  function drawQuote() {
-    form.querySelector('#quoting').innerHTML = reply.quote ? `<blockquote>${esc(reply.quote.display || reply.quote.text)}<button type="button" class="quiet" id="cancel-quote" aria-label="引用を外す">×</button></blockquote>` : '';
-    const cancel = form.querySelector('#cancel-quote');
-    if (cancel) cancel.onclick = () => { reply.quote = null; drawQuote(); text.focus(); };
-  }
+  text.readOnly = !!reply.busy;
+  text.oninput = () => {
+    reply.quotes = quotesAfterEdit(reply.text, text.value, reply.quotes);
+    reply.text = text.value;
+    setSendState();
+  };
   function setSendState() {
     const active = current.threads.find(t => t.participantId === pid);
     const missingFirst = ['quota','error'].includes(active?.status) && !active.messages.find(m => m.role === 'assistant')?.text;
@@ -169,10 +170,16 @@ function showThread(theme, pid) {
   const quoteButton = page.querySelector('#quote-action');
   quoteButton.onpointerdown = event => event.preventDefault();
   quoteButton.onclick = () => {
-    if (!quoteButton._quote) return;
-    reply.quote = quoteButton._quote;
+    if (!quoteButton._quote || reply.busy) return;
+    const next = appendQuote(reply, quoteButton._quote);
+    if (next.text.length > maxTextChars) return notify('引用を含む返信は10万文字以内で入力してください。');
+    Object.assign(reply, next);
+    text.value = reply.text;
     document.getSelection().removeAllRanges();
-    drawQuote(); text.focus();
+    text.focus();
+    text.setSelectionRange(text.value.length, text.value.length);
+    text.scrollTop = text.scrollHeight;
+    setSendState();
   };
   form.onsubmit = async event => {
     event.preventDefault();
@@ -181,14 +188,13 @@ function showThread(theme, pid) {
     text.readOnly = true;
     setSendState();
     try {
-      await api(threadEndpoint(theme.id, pid) + '/messages', 'POST', { text: reply.text.trim(), quote: reply.quote ? { messageId: reply.quote.messageId, text: reply.quote.text } : undefined });
-      reply.text = ''; reply.quote = null; text.value = ''; drawQuote();
+      await api(threadEndpoint(theme.id, pid) + '/messages', 'POST', { text: reply.text, quotes: reply.quotes });
+      reply.text = ''; reply.quotes = []; text.value = '';
       requestUpdate(theme.id);
     } catch (err) { notify(err.message); }
     finally { reply.busy = false; text.readOnly = false; if (form.isConnected) setSendState(); }
   };
   form._setSendState = setSendState;
-  drawQuote();
   updateThread(theme, pid);
 }
 function updateThread(theme, pid) {
@@ -206,12 +212,17 @@ function updateThread(theme, pid) {
       node.dataset.message = message.id;
       node.tabIndex = -1;
       node.innerHTML = `<div class="byline">${message.role === 'user' ? 'あなた' : badge(provider(pid)) + esc(provider(pid).name)}</div>
-        ${message.quote ? '<blockquote class="quoted"><a href="' + route(theme.id,pid,message.quote.messageId) + '" data-source="' + esc(message.quote.messageId) + '" title="引用元の返事へ">' + esc(quoteDisplay(message.quote.messageId, message.quote.text)) + ' ↗</a></blockquote>' : ''}<div class="prose"></div>`;
+        <div class="prose"></div>`;
       container.append(node);
     }
     // Stable message elements preserve scroll position and selections while other AIs stream.
     if (node._text !== message.text && !(selected?.toString() && node.contains(selected.anchorNode))) {
-      node.querySelector('.prose').innerHTML = message.role === 'user' ? userMarkdown(message.text) : markdown(message.text, true);
+      const parts = message.quotes ? replyParts(message.text, message.quotes) : [{ text: message.text }];
+      if (message.quote) parts.unshift({ quote: message.quote }); // Stored by earlier versions.
+      node.querySelector('.prose').innerHTML = parts.map(({ text, quote }) => {
+        if (!quote) return message.role === 'user' ? userMarkdown(text) : markdown(text, true);
+        return `<blockquote class="quoted"><a href="${route(theme.id,pid,quote.messageId)}" data-source="${esc(quote.messageId)}" title="引用元の返事へ">${esc(quoteDisplay(quote.messageId, quote.text))} ↗</a></blockquote>`;
+      }).join('');
       node._text = message.text;
     }
   }
@@ -241,7 +252,7 @@ function selectQuote() {
   const message = block.closest('.message');
   const quote = selectedSource(block, range, message._text || '');
   if (!quote.trim()) return;
-  button._quote = { messageId: message.dataset.message, text: quote, display: text };
+  button._quote = { messageId: message.dataset.message, text: quote };
   const bounds = range.getBoundingClientRect();
   if (bounds.bottom < 0 || bounds.top > window.innerHeight) return;
   button.hidden = false;
