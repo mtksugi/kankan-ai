@@ -30,8 +30,15 @@ function notify(text) {
   noticeTimer = setTimeout(() => { box.textContent = ''; }, 6500);
 }
 function updateHistory() {
+  const focused = history.contains(document.activeElement) ? document.activeElement : null;
+  const optionId = focused?.dataset.themeOptions;
+  const href = focused?.getAttribute('href');
   history.innerHTML = themes.map(t => `<div class="history-row"><a href="${route(t.id)}" ${screen?.id === t.id ? 'aria-current="page"' : ''}><span aria-hidden="true">◦</span>${esc(t.title)}</a>${themeActionsButton(t)}</div>`).join('') ||
     '<p class="sidebar-empty">まだテーマはありません</p>';
+  if (optionId || href) {
+    const selector = optionId ? `[data-theme-options="${CSS.escape(optionId)}"]` : `a[href="${CSS.escape(href)}"]`;
+    (history.querySelector(selector) || history.querySelector('a') || document.querySelector('.new-theme')).focus({ preventScroll: true });
+  }
 }
 let historyVersion = 0;
 async function refreshHistory() {

@@ -46,6 +46,7 @@ export function bindThemeActions(history, findTheme, refresh, notify) {
   input.oninput = () => input.setCustomValidity('');
   dialog.onclose = () => {
     input.setCustomValidity('');
-    history.querySelector(`[data-theme-options="${CSS.escape(target.id)}"]`)?.focus();
+    const origin = history.querySelector(`[data-theme-options="${CSS.escape(target.id)}"]`);
+    (origin || history.querySelector('a') || document.querySelector('.new-theme')).focus({ preventScroll: true });
   };
 }
