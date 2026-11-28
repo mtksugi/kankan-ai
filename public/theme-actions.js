@@ -17,27 +17,36 @@ export function bindThemeActions(history, findTheme, refresh, notify) {
     if (!button) return;
     target = findTheme(button.dataset.themeOptions);
     if (!target) return;
+    dialog.dataset.themeId = target.id;
     input.value = target.title;
     dialog.showModal();
     input.select();
   });
   form.elements.cancel.onclick = () => dialog.close();
-  form.onsubmit = async event => {
-    event.preventDefault();
+  async function save(method, data) {
     if (form.inert) return;
-    const title = input.value.trim();
-    if (!title) { input.setCustomValidity('タイトルを入力してください。'); input.reportValidity(); return; }
     form.inert = true;
     try {
-      await api('themes/' + encodeURIComponent(target.id), 'PATCH', { title });
+      await api('themes/' + encodeURIComponent(target.id), method, data);
       dialog.close();
       await refresh();
     } catch (err) { notify(err.message); }
     finally { form.inert = false; }
+  }
+  form.elements.removeTheme.onclick = () => {
+    if (window.confirm(`「${target.title}」を削除しますか？ このテーマの投稿・添付・会話は復元できません。「僕について」のメモは残ります。`)) save('DELETE');
+  };
+  form.onsubmit = event => {
+    event.preventDefault();
+    if (form.inert) return;
+    const title = input.value.trim();
+    if (!title) { input.setCustomValidity('タイトルを入力してください。'); input.reportValidity(); return; }
+    save('PATCH', { title });
   };
   input.oninput = () => input.setCustomValidity('');
   dialog.onclose = () => {
     input.setCustomValidity('');
-    history.querySelector(`[data-theme-options="${CSS.escape(target.id)}"]`)?.focus();
+    const origin = history.querySelector(`[data-theme-options="${CSS.escape(target.id)}"]`);
+    (origin || history.querySelector('a') || document.querySelector('.new-theme')).focus({ preventScroll: true });
   };
 }

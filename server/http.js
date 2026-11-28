@@ -61,6 +61,7 @@ export function createApp({ dbPath, providers, learn = () => {} }) {
   const clients = new Set();
   const runs = new Map();
   const dirty = new Set();
+  const themeRemoved = new Error('テーマが削除されました。');
   let noticeTimer;
   let closing;
 
@@ -98,7 +99,7 @@ export function createApp({ dbPath, providers, learn = () => {} }) {
       const flush = () => {
         clearTimeout(pendingFlush);
         pendingFlush = null;
-        if (!buffer) return;
+        if (!buffer || controller.signal.reason === themeRemoved) return;
         store.append(answerId, buffer);
         buffer = '';
         lastFlush = Date.now();
@@ -108,6 +109,7 @@ export function createApp({ dbPath, providers, learn = () => {} }) {
         const context = store.context(themeId, participantId, answerId);
         const provider = participant(participantId);
         for await (const chunk of provider.generate({ ...context, signal: controller.signal })) {
+          controller.signal.throwIfAborted();
           if (!chunk) continue;
           requireValue(typeof chunk === 'string', '回答の形式が不正です。');
           buffer += chunk;
@@ -116,19 +118,21 @@ export function createApp({ dbPath, providers, learn = () => {} }) {
           if (remaining <= 0) flush();
           else pendingFlush ??= setTimeout(flush, remaining);
         }
+        controller.signal.throwIfAborted();
         flush();
         requireValue(received, '回答が空でした。もう一度お試しください。');
         store.status(themeId, participantId, 'done');
       } catch (error) {
         flush();
+        if (controller.signal.reason === themeRemoved) return;
         const quota = error.code === 'quota';
         store.status(themeId, participantId, quota ? 'quota' : 'error',
           quota ? '利用上限に達しました。' : String(error.message || '生成を完了できませんでした。').slice(0, 700));
       } finally {
-        announce(themeId);
+        if (controller.signal.reason !== themeRemoved) announce(themeId);
       }
     })();
-    runs.set(answerId, { controller, done });
+    runs.set(answerId, { controller, done, themeId });
     done.finally(() => runs.delete(answerId));
     announce(themeId);
   }
@@ -159,6 +163,16 @@ export function createApp({ dbPath, providers, learn = () => {} }) {
     }
 
     const body = method === 'POST' || method === 'PATCH' ? await jsonBody(req) : {};
+    if (themePath && method === 'DELETE') {
+      const id = themePath[1];
+      store.deleteTheme(id);
+      for (const run of runs.values()) {
+        if (run.themeId === id) run.controller.abort(themeRemoved);
+      }
+      dirty.delete(id);
+      publish('themes', { id, deleted: true });
+      return json(res, 200, { id });
+    }
     if (themePath && method === 'PATCH') {
       const change = store.renameTheme(themePath[1], body.title);
       publish('themes', change);
