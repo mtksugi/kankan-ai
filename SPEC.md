@@ -49,7 +49,7 @@ Mac上のローカルサーバーが各社の公式経路を呼び、ブラウ�
 | agy | GoogleアカウントでログインしたAntigravity CLIを、Mac上で `agy -p` により呼ぶ。[CLIの非対話モード](https://antigravity.google/docs/cli/headless/)・[CLIの利用枠](https://antigravity.google/docs/cli/credits) |
 | Grok | Cursorの公式SDKでGrokを指定する。個人のCursorキーによる利用には、そのユーザーのプランの料金ルールが適用される。[Cursor SDK](https://cursor.com/docs/sdk/typescript) |
 
-これらは公式資料をもとに選んだ接続候補で、本人の契約・環境での動作は要検証。実装時には各経路で、契約枠の利用、画像入力、会話の継続、検索と出典表示を確かめる。共通のユーザーメモはアプリ側で渡す。
+初版では、ChatGPTの接続にMac上の公式Codex CLIを使い、既存のChatGPTログインを再利用する。モデルと回答の届き方は接続経路によって異なる。共通のユーザーメモはアプリ側で渡す。[各社の接続手順](./docs/providers.md)
 
 利用上限に達したら、そのAIの欄に状態を表示する。ほかのAIの応答や閲覧は続けられる。接続エラーも参加者ごとに扱う。別料金のAPIを使う場合は利用者が明示的に選ぶ。
 
