@@ -13,6 +13,9 @@ let current;
 let revision = 0;
 let noticeTimer;
 const replyDrafts = new Map();
+const readingPositions = new Map();
+const participantNav = document.querySelector('#participants');
+window.history.scrollRestoration = 'manual';
 const provider = id => providers.find(p => p.id === id) || { id, name: id };
 const endpoint = id => 'themes/' + encodeURIComponent(id);
 const threadEndpoint = (id, p) => endpoint(id) + '/threads/' + encodeURIComponent(p);
@@ -103,6 +106,18 @@ function updateCards(theme) {
   if (stateChanges.length) document.querySelector('#card-status').textContent = stateChanges.join('。');
 }
 
+function updateParticipantNav(theme, activeId) {
+  const links = theme.threads.map(({ participantId }) => {
+    const p = provider(participantId);
+    return `<a href="${route(theme.id, p.id)}" ${activeId === p.id ? 'aria-current="page"' : ''}>${badge(p)}${esc(p.name)}</a>`;
+  }).join('');
+  if (participantNav._links !== links) {
+    participantNav.innerHTML = links;
+    participantNav._links = links;
+  }
+  participantNav.hidden = false;
+}
+
 function quoteDisplay(sourceId, raw) {
   const source = document.getElementById('message-' + sourceId);
   const start = source?._text?.indexOf(raw);
@@ -178,6 +193,7 @@ function showThread(theme, pid) {
 function updateThread(theme, pid) {
   const thread = theme.threads.find(t => t.participantId === pid);
   if (!thread) return;
+  updateParticipantNav(theme, pid);
   const container = page.querySelector('#messages');
   const selected = document.getSelection();
   for (const message of thread.messages) {
@@ -291,7 +307,10 @@ function memoryView(memories) {
 }
 
 async function navigate() {
+  if (screen?.pid && current) readingPositions.set(route(screen.id, screen.pid), window.scrollY);
   const version = ++revision;
+  const wasSwitching = participantNav.contains(document.activeElement);
+  participantNav.hidden = true;
   current = null;
   document.body.classList.remove('show-nav');
   document.querySelector('#nav-toggle').setAttribute('aria-expanded', 'false');
@@ -316,7 +335,10 @@ async function navigate() {
         current = theme;
         if (screen.pid) showThread(theme, screen.pid);
         else overview(theme);
-        if (screen.messageId) document.getElementById('message-' + screen.messageId)?.scrollIntoView({ block: 'center' });
+        if (wasSwitching && screen.pid) participantNav.querySelector('[aria-current]')?.focus({ preventScroll: true });
+        const target = screen.messageId && document.getElementById('message-' + screen.messageId);
+        if (target) target.scrollIntoView({ block: 'center' });
+        else window.scrollTo(0, screen.pid ? readingPositions.get(route(theme.id, screen.pid)) || 0 : 0);
         if (theme.threads.some(t => t.status === 'streaming')) requestUpdate(theme.id);
       }
     }
