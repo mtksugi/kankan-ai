@@ -3,9 +3,11 @@ import { api, badge, esc, imageUrl, link, markdown, replyPreview, route, selecte
 import { maxTextChars } from './input-policy.js';
 import { compose, homeDraft, submitWithShortcut } from './compose.js';
 
+import { sideChat } from './side-chat.js';
 import { answerModelLabel, showSettings } from './model-settings.js';
 import { bindThemeActions, themeActionsButton } from './theme-actions.js';
 
+const side = sideChat();
 const page = document.querySelector('#page');
 page.addEventListener('keydown', submitWithShortcut);
 const history = document.querySelector('#history');
@@ -194,8 +196,10 @@ function showThread(theme, pid) {
     ${materials(theme.root)}<div id="messages"></div><div id="thread-state" role="status"></div>
     <form id="reply"><label for="reply-text">${esc(p.name)} に返信</label>
       <textarea id="reply-text" rows="3" placeholder="続きを話す…" maxlength="${maxTextChars}"></textarea>
-      <div class="reply-tools"><span>返事の一節を選択して引用（⌥Q）</span><button class="primary" aria-keyshortcuts="Control+Enter" title="Ctrl＋Enter で送信">返信する ↗</button></div>
-    </form><button type="button" id="quote-action" class="quote-action" aria-keyshortcuts="Alt+Q" hidden>返信に引用</button></section>`;
+      <div class="reply-tools"><span>一節を選んで返信に引用（⌥Q）・ちょっと聞く（⌥S）</span><button class="primary" aria-keyshortcuts="Control+Enter" title="Ctrl＋Enter で送信">返信する ↗</button></div>
+    </form><div id="selection-actions" class="quote-action" role="group" aria-label="選択した一節の操作" hidden>
+      <button type="button" id="quote-action" aria-keyshortcuts="Alt+Q">返信に引用</button>
+      <button type="button" id="ask-side" aria-keyshortcuts="Alt+S">ちょっと聞く</button></div></section>`;
   const form = page.querySelector('#reply');
   const text = form.querySelector('textarea');
   const key = route(theme.id, pid);
@@ -215,10 +219,16 @@ function showThread(theme, pid) {
     form.querySelector('.primary').disabled = !!reply.busy || missingFirst || !reply.text.trim() || active?.status === 'streaming';
   }
   const quoteButton = page.querySelector('#quote-action');
-  quoteButton.onpointerdown = event => event.preventDefault();
+  const menu = quoteButton.parentElement;
+  menu.querySelector('#ask-side').onclick = () => {
+    if (!menu._quote) return;
+    const source = document.getElementById('message-' + menu._quote.messageId);
+    if (source) side.open(theme.id, menu._quote.text, source, providers);
+  };
+  menu.onpointerdown = event => event.preventDefault();
   quoteButton.onclick = () => {
-    if (!quoteButton._quote || reply.busy) return;
-    const next = appendQuote(reply, quoteButton._quote);
+    if (!menu._quote || reply.busy) return;
+    const next = appendQuote(reply, menu._quote);
     if (next.text.length > maxTextChars) return notify('引用を含む返信は10万文字以内で入力してください。');
     Object.assign(reply, next);
     text.value = reply.text;
@@ -291,7 +301,7 @@ function updateThread(theme, pid) {
 }
 
 function selectQuote() {
-  const button = document.querySelector('#quote-action');
+  const button = document.querySelector('#selection-actions');
   if (!button) return;
   button.hidden = true;
   button._quote = null;
@@ -321,9 +331,9 @@ document.addEventListener('selectionchange', () => {
 window.addEventListener('resize', selectQuote);
 window.addEventListener('scroll', selectQuote, { passive: true });
 document.addEventListener('keydown', event => {
-  const button = document.querySelector('#quote-action');
-  if (event.altKey && event.code === 'KeyQ' && button && !button.hidden) {
-    event.preventDefault(); button.click();
+  const button = document.querySelector('#selection-actions');
+  if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && ['KeyQ', 'KeyS'].includes(event.code) && button && !button.hidden) {
+    event.preventDefault(); button.querySelector(event.code === 'KeyQ' ? '#quote-action' : '#ask-side').click();
   }
 });
 
@@ -372,6 +382,7 @@ function memoryView(memories) {
 }
 
 async function navigate() {
+  side.close(false);
   if (screen?.pid && current) readingPositions.set(route(screen.id, screen.pid), window.scrollY);
   const version = ++revision;
   const wasSwitching = participantNav.contains(document.activeElement);
@@ -396,8 +407,8 @@ async function navigate() {
     } else {
       page.innerHTML = '<p class="muted">読み込み中…</p>';
       if (screen.view === 'settings') {
-        const settings = await api('settings/models');
-        if (version === revision) { crumbs('設定'); showSettings(page, settings, notify); }
+        const [settings, sideSetting] = await Promise.all([api('settings/models'), api('settings/side')]);
+        if (version === revision) { crumbs('設定'); showSettings(page, settings, notify, sideSetting); }
       } else if (screen.view === 'memory') {
         const memories = await api('memories');
         if (version === revision) memoryView(memories);

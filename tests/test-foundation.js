@@ -302,3 +302,45 @@ test('provider settings persist, apply to future runs and leave pre-upgrade answ
   assert.deepEqual(messages[4].model, { requested: null, actual: null });
   assert.equal(messages[4].text, 'default');
 });
+
+test('side chats isolate the selected passage, history and model; deletion cancels the active response', async t => {
+  const seen = [], learned = [];
+  let cancelled = false;
+  const app = await listen({ dbPath: ':memory:', learn: ({ text }) => learned.push(text), providers: [
+    { id: 'chatgpt', name: 'ChatGPT', async *generate(ctx) {
+      seen.push(ctx);
+      if (ctx.history.at(-1)?.text === '待機') {
+        await new Promise(resolve => ctx.signal.addEventListener('abort', resolve, { once: true }));
+        cancelled = true;
+      }
+      yield '返事';
+    } },
+  ] });
+  t.after(() => app.close());
+  await app.api('settings/models/chatgpt', { model: 'main-model' }, { method: 'PATCH' });
+  assert.deepEqual(await app.api('settings/side'), { providerId: 'chatgpt', model: null });
+  await app.api('settings/side', { providerId: 'unknown', model: 'quick' }, { method: 'PATCH', status: 400 });
+  await app.api('settings/side', { providerId: 'chatgpt', model: 'bad model' }, { method: 'PATCH', status: 400 });
+  await app.api('settings/side', { providerId: 'chatgpt', model: 'quick' }, { method: 'PATCH' });
+  const theme = await app.api('themes', { ...seed, participants: ['chatgpt'] }, { status: 201 });
+  const before = await finished(app.api, theme.id);
+  const path = 'themes/' + theme.id;
+  const history = [{ role: 'user', text: '質問' }, { role: 'assistant', text: '説明' }, { role: 'user', text: 'もう少し' }];
+  const body = { providerId: 'chatgpt', model: 'quick', passage: '一節', history, root: seed, memory: [{ text: 'メモ' }] };
+  const side = data => fetch(app.base + '/api/' + path + '/side', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+  const reply = await side(body);
+  assert.deepEqual((await reply.text()).trim().split('\n').map(s => JSON.parse(s)), [{ text: '返事' }, { done: true }]);
+  const context = seen.at(-1);
+  assert.deepEqual(context.history, history);
+  assert.deepEqual(context.root, { text: '一節', articles: [], images: [] });
+  assert.deepEqual(context.memory, []);
+  assert.equal(context.model, 'quick');
+  assert.deepEqual(await app.api(path), before);
+  assert.deepEqual(learned, [seed.text]);
+  const pending = await side({ ...body, model: null, history: [{ role: 'user', text: '待機' }] });
+  assert.equal(seen.at(-1).model, null);
+  await app.api(path, undefined, { method: 'DELETE' });
+  assert.match(await pending.text(), /削除/);
+  assert.equal(cancelled, true);
+  assert.equal((await side(body)).status, 404);
+});

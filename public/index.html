@@ -29,6 +29,13 @@
       <main id="page" tabindex="-1"><p class="muted">読み込み中…</p></main>
     </div>
   </div>
+  <dialog id="side-chat" aria-labelledby="side-heading">
+    <header class="side-head"><div><h2 id="side-heading">ちょっと聞く</h2><div class="side-provider"></div><p class="side-lifetime">この会話は閉じると消えます。</p></div>
+      <button type="button" class="quiet side-close" aria-label="サイドチャットを閉じる">閉じる ×</button></header>
+    <div class="side-scroll"><blockquote class="side-passage" aria-label="選択した一節"></blockquote><div class="side-log"></div></div>
+    <form><label for="side-question">質問</label><textarea id="side-question" name="question" rows="2" placeholder="この一節について聞く…" autofocus></textarea>
+      <div class="side-tools"><span role="status"></span><button type="submit" class="primary" aria-keyshortcuts="Control+Enter" title="Ctrl＋Enter で送信">送信 ↗</button></div></form>
+  </dialog>
   <dialog id="theme-actions" aria-labelledby="theme-actions-heading">
     <form>
       <h2 id="theme-actions-heading">テーマの編集</h2>
