@@ -1,0 +1,150 @@
+// User text and model output are always escaped, including text that looks like HTML.
+export function esc(value = '') {
+  return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+export function safeUrl(value) {
+  try {
+    const url = new URL(value);
+    return ['https:', 'http:'].includes(url.protocol) ? url.href : '';
+  } catch {
+    return '';
+  }
+}
+
+export function link(label, href) {
+  const url = safeUrl(href);
+  return url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>` : esc(label);
+}
+
+export function articleUrls(text) {
+  return [...new Set((text.match(/https?:\/\/[^\s<>「」『』。、「」（）]+/g) || [])
+    .map(url => url.replace(/[.,!?;:、。]+$/, '').replace(/\)+$/, match => {
+      const open = (url.match(/\(/g) || []).length;
+      const close = (url.match(/\)/g) || []).length;
+      return match.slice(0, Math.max(0, match.length - Math.max(0, close - open)));
+    })).filter(safeUrl))];
+}
+
+// Source offsets let a browser selection identify the exact original Markdown excerpt.
+function literal(text, offset, track) {
+  return track ? '<span data-offset="' + offset + '">' + esc(text) + '</span>' : esc(text);
+}
+function inline(text, offset, track) {
+  const tokens = /`([^`\n]+)`|\[([^\]\n]+)\]\((https?:\/\/(?:[^\s()<>]|\([^\s()<>]*\))+)\)|https?:\/\/[^\s<>"「」『』。、）]+|\*\*([^*\n]+)\*\*/g;
+  let html = '', at = 0;
+  for (const match of text.matchAll(tokens)) {
+    html += literal(text.slice(at, match.index), offset + at, track);
+    const [token, code, label, href, strong] = match;
+    const start = offset + match.index;
+    if (code) html += '<code>' + literal(code, start + 1, track) + '</code>';
+    else if (strong) html += '<strong>' + literal(strong, start + 2, track) + '</strong>';
+    else {
+      const url = href || articleUrls(token)[0];
+      const dest = safeUrl(url);
+      if (!dest) html += literal(token, start, track);
+      else {
+        html += '<a target="_blank" rel="noopener noreferrer" href="' + esc(dest) + '">' +
+          literal(label || url, start + (href ? 1 : 0), track) + '</a>';
+        if (!href) html += literal(token.slice(url.length), start + url.length, track);
+      }
+    }
+    at = match.index + token.length;
+  }
+  return html + literal(text.slice(at), offset + at, track);
+}
+
+export function markdown(text = '', track = false) {
+  const html = [];
+  let codeStart = null, list = '';
+  const closeList = () => { if (list) html.push('</' + list + '>'); list = ''; };
+  const closeCode = end => {
+    const body = text.slice(codeStart, end).replace(/\r?\n$/, '');
+    // Split code lines to preserve source positions across CRLF conversion in HTML.
+    const lines = [...body.matchAll(/([^\r\n]*)(\r?\n|$)/g)].filter(m => m[0].length);
+    html.push('<pre><code>' + lines.map(m => literal(m[1], codeStart + m.index, track) + (m[2] ? '\n' : '')).join('') + '</code></pre>');
+    codeStart = null;
+  };
+  for (const match of text.matchAll(/([^\r\n]*)(\r\n|\r|\n|$)/g)) {
+    const line = match[1], offset = match.index;
+    if (/^\s*```/.test(line)) {
+      closeList();
+      if (codeStart === null) codeStart = offset + match[0].length;
+      else closeCode(offset);
+      continue;
+    }
+    if (codeStart !== null) continue;
+    const item = line.match(/^(\s*(?:(\d+)\.|[-*])\s+)(.+)/);
+    if (item) {
+      const type = item[2] ? 'ol' : 'ul';
+      if (list !== type) { closeList(); list = type; html.push('<' + type + '>'); }
+      html.push('<li>' + inline(item[3], offset + item[1].length, track) + '</li>');
+      continue;
+    }
+    closeList();
+    const block = line.match(/^(#{1,6}\s+|>\s?)(.*)/);
+    if (block) {
+      const tag = block[1].startsWith('>') ? 'blockquote' : 'h3';
+      html.push('<' + tag + '>' + inline(block[2], offset + block[1].length, track) + '</' + tag + '>');
+    } else if (line.trim()) html.push('<p>' + inline(line, offset, track) + '</p>');
+  }
+  closeList();
+  if (codeStart !== null) closeCode(text.length);
+  return html.join('');
+}
+
+export function selectedSource(block, range, source) {
+  // Safari may report an element boundary when the selection begins or ends at a line break.
+  let first = null, last = null;
+  for (const span of block.querySelectorAll('[data-offset]')) {
+    const node = span.firstChild;
+    if (!node || !range.intersectsNode(node)) continue;
+    const start = node === range.startContainer ? range.startOffset : 0;
+    const end = node === range.endContainer ? range.endOffset : node.length;
+    if (end <= start) continue;
+    const offset = Number(span.dataset.offset);
+    first ??= offset + start;
+    last = offset + end;
+  }
+  return first === null ? '' : source.slice(first, last);
+}
+
+export function excerpt(text = '') {
+  return text.replace(/\[([^\]]+)\]\(https?:\/\/[^\s]+\)/g, '$1').replace(/^\s*#{1,6}\s+/gm, '').replace(/\*\*|```/g, '').trim();
+}
+
+export function replyPreview(thread) {
+  const answers = thread.messages.filter(message => message.role === 'assistant');
+  return {
+    first: excerpt(answers[0]?.text),
+    latest: excerpt(answers.slice(1).findLast(message => message.text)?.text),
+  };
+}
+
+export function route(themeId, participantId, messageId) {
+  return '#/theme/' + [themeId, participantId, messageId].filter(Boolean).map(encodeURIComponent).join('/');
+}
+
+export function badge(provider) {
+  const symbols = { chatgpt: 'G', claude: '✳', agy: 'A', grok: '𝕏' };
+  const key = Object.hasOwn(symbols, provider.id) ? provider.id : 'other';
+  return `<span aria-hidden="true" class="badge ${key}">${esc(symbols[key] || provider.name.slice(0, 1))}</span>`;
+}
+
+export async function api(path, method = 'GET', data) {
+  const options = { method };
+  if (data !== undefined) {
+    options.headers = { 'Content-Type': 'application/json' };
+    options.body = JSON.stringify(data);
+  }
+  const response = await fetch('/api/' + path, options);
+  if (response.status === 204) return null;
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(body.error || '読み込みに失敗しました。');
+  return body;
+}
+
+export function imageUrl(image) {
+  return ['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(image.type) && /^[A-Za-z0-9+/=]+$/.test(image.data)
+    ? 'data:' + image.type + ';base64,' + image.data : '';
+}

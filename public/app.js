@@ -1,0 +1,381 @@
+import { api, badge, esc, imageUrl, link, markdown, replyPreview, route, selectedSource } from './view.js';
+import { compose, homeDraft } from './compose.js';
+
+const page = document.querySelector('#page');
+const history = document.querySelector('#history');
+const breadcrumbs = document.querySelector('#breadcrumbs');
+let providers = [];
+let themes = [];
+let draft = homeDraft();
+let screen;
+let current;
+let revision = 0;
+let noticeTimer;
+const replyDrafts = new Map();
+const provider = id => providers.find(p => p.id === id) || { id, name: id };
+const endpoint = id => 'themes/' + encodeURIComponent(id);
+const threadEndpoint = (id, p) => endpoint(id) + '/threads/' + encodeURIComponent(p);
+function notify(text) {
+  const box = document.querySelector('#notification');
+  box.textContent = text;
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => { box.textContent = ''; }, 6500);
+}
+function updateHistory() {
+  history.innerHTML = themes.map(t => `<a href="${route(t.id)}" ${screen?.id === t.id ? 'aria-current="page"' : ''}><span aria-hidden="true">◦</span>${esc(t.title)}</a>`).join('') ||
+    '<p class="sidebar-empty">まだテーマはありません</p>';
+}
+function addToHistory(theme) {
+  if (themes.some(t => t.id === theme.id)) return;
+  themes.unshift({ id: theme.id, title: theme.title });
+  updateHistory();
+}
+function crumbs(label, href) {
+  breadcrumbs.innerHTML = '<a href="#/">KanKan AI</a><span aria-hidden="true">/</span>' +
+    (href ? `<a href="${href}">テーマ</a><span aria-hidden="true">/</span>` : '') + '<b>' + esc(label) + '</b>';
+}
+function parseRoute() {
+  const [view, id, pid, messageId] = location.hash.slice(1).split('/').slice(1).map(decodeURIComponent);
+  if (view === 'theme' && id) return { view, id, pid, messageId };
+  return { view: view === 'memory' ? view : 'home' };
+}
+
+function materials(root) {
+  const articles = root.articles || [];
+  const images = root.images || [];
+  const body = `<div class="root-text prose">${markdown(root.text)}</div>` +
+    articles.map(a => `<div class="article"><div class="asset-title">${link(a.title || a.url, a.url)}</div>
+      <details><summary>共有した本文</summary><p>${esc(a.text)}</p></details></div>`).join('') +
+    (images.length ? '<div class="root-images">' + images.map(i =>
+      `<img alt="${esc(i.name)}" src="${imageUrl(i)}">`).join('') + '</div>' : '');
+  const counts = [articles.length ? '記事 ' + articles.length + '件' : '', images.length ? '画像 ' + images.length + '枚' : ''].filter(Boolean);
+  return `<details class="root-summary"><summary>最初の投稿を見る${counts.length ? ' · ' + counts.join(' / ') : ''}</summary>${body}</details>`;
+}
+
+function overview(theme) {
+  crumbs('テーマ');
+  page.innerHTML = `<section class="overview"><a class="back" href="#/">← トップ</a><h1>${esc(theme.title)}</h1>
+    ${materials(theme.root)}
+    <div class="section-head"><h2>みんなの返事</h2><div id="add-participant"></div></div>
+    <div id="cards" class="cards"></div><div class="sr-only" role="status" id="card-status"></div></section>`;
+  updateCards(theme);
+}
+function statusLabel(thread) {
+  if (thread.status === 'quota') return '利用上限';
+  if (thread.status === 'error') return '接続エラー';
+  if (thread.status === 'streaming') return '生成中';
+  return '';
+}
+function updateCards(theme) {
+  const available = providers.filter(p => !theme.threads.some(t => t.participantId === p.id));
+  const add = document.querySelector('#add-participant');
+  const keys = available.map(p => p.id).join(',');
+  if (add.dataset.keys !== keys) {
+    add.dataset.keys = keys;
+    add.innerHTML = available.length ? `<details class="add-menu"><summary>＋ 参加者を追加</summary><div>${available.map(p =>
+      `<button type="button" data-add="${esc(p.id)}">${badge(p)}${esc(p.name)}</button>`).join('')}</div></details>` : '';
+  }
+  const cards = page.querySelector('#cards');
+  const stateChanges = [];
+  for (const thread of theme.threads) {
+    const p = provider(thread.participantId);
+    let card = document.getElementById('card-' + p.id);
+    if (!card) {
+      card = document.createElement('a');
+      card.id = 'card-' + p.id;
+      card.className = 'card';
+      card.href = route(theme.id, p.id);
+      cards.append(card);
+    }
+    const { first, latest } = replyPreview(thread);
+    const status = statusLabel(thread);
+    const failed = thread.status === 'error' || thread.status === 'quota';
+    if (card.dataset.status !== thread.status) {
+      card.dataset.status = thread.status;
+      stateChanges.push(p.name + '：' + (status || '回答が届きました'));
+    }
+    const html = `<div class="card-head">${badge(p)}<b>${esc(p.name)}</b>${status && !failed ? '<small>' + esc(status) + '</small>' : ''}<i aria-hidden="true">↗</i></div>
+      <div class="first-preview">${esc(first || (failed ? '' : '返事を待っています…'))}</div>
+      ${failed ? '<div class="card-issue"><strong>' + esc(status) + '</strong><span>詳細・再試行 →</span></div>' : ''}${latest ? '<div class="latest"><small>続き</small>' + esc(latest) + '</div>' : ''}`;
+    if (card._html !== html) { card.innerHTML = html; card._html = html; }
+  }
+  if (stateChanges.length) document.querySelector('#card-status').textContent = stateChanges.join('。');
+}
+
+function quoteDisplay(sourceId, raw) {
+  const source = document.getElementById('message-' + sourceId);
+  const start = source?._text?.indexOf(raw);
+  if (start == null || start < 0) return raw;
+  const end = start + raw.length;
+  const range = document.createRange();
+  let begun = false;
+  for (const span of source.querySelectorAll('[data-offset]')) {
+    const node = span.firstChild;
+    const offset = Number(span.dataset.offset);
+    if (!node || offset >= end || offset + node.length <= start) continue;
+    if (!begun) { range.setStart(node, Math.max(0, start - offset)); begun = true; }
+    range.setEnd(node, Math.min(end - offset, node.length));
+  }
+  return begun ? range.toString() : raw;
+}
+
+function showThread(theme, pid) {
+  const t = theme.threads.find(t => t.participantId === pid);
+  if (!t) throw new Error('このテーマにその参加者はいません。');
+  const p = provider(pid);
+  crumbs(p.name, route(theme.id));
+  page.innerHTML = `<section class="conversation"><a class="back" href="${route(theme.id)}">← みんなの返事</a>
+    <header class="conversation-head">${badge(p)}<div><h1>${esc(p.name)}</h1><p>${esc(theme.title)}</p></div></header>
+    ${materials(theme.root)}<div id="messages"></div><div id="thread-state" role="status"></div>
+    <form id="reply"><div id="quoting"></div><label for="reply-text">${esc(p.name)} に返信</label>
+      <textarea id="reply-text" rows="3" placeholder="続きを話す…" maxlength="100000"></textarea>
+      <div class="reply-tools"><span>返事の一節を選択して引用（⌥Q）</span><button class="primary">返信する ↗</button></div>
+    </form><button type="button" id="quote-action" class="quote-action" aria-keyshortcuts="Alt+Q" hidden>選択部分を引用</button></section>`;
+  const form = page.querySelector('#reply');
+  const text = form.querySelector('textarea');
+  const key = route(theme.id, pid);
+  if (!replyDrafts.has(key)) replyDrafts.set(key, { text: '', quote: null });
+  const reply = replyDrafts.get(key);
+  text.value = reply.text;
+  text.oninput = () => { reply.text = text.value; setSendState(); };
+  function drawQuote() {
+    form.querySelector('#quoting').innerHTML = reply.quote ? `<blockquote>${esc(reply.quote.display || reply.quote.text)}<button type="button" class="quiet" id="cancel-quote" aria-label="引用を外す">×</button></blockquote>` : '';
+    const cancel = form.querySelector('#cancel-quote');
+    if (cancel) cancel.onclick = () => { reply.quote = null; drawQuote(); text.focus(); };
+  }
+  function setSendState() {
+    const active = current.threads.find(t => t.participantId === pid);
+    const missingFirst = ['quota','error'].includes(active?.status) && !active.messages.find(m => m.role === 'assistant')?.text;
+    text.disabled = missingFirst;
+    form.querySelector('.primary').disabled = !!reply.busy || missingFirst || !reply.text.trim() || active?.status === 'streaming';
+  }
+  const quoteButton = page.querySelector('#quote-action');
+  quoteButton.onpointerdown = event => event.preventDefault();
+  quoteButton.onclick = () => {
+    if (!quoteButton._quote) return;
+    reply.quote = quoteButton._quote;
+    document.getSelection().removeAllRanges();
+    drawQuote(); text.focus();
+  };
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (form.querySelector('.primary').disabled) return;
+    reply.busy = true;
+    text.readOnly = true;
+    setSendState();
+    try {
+      await api(threadEndpoint(theme.id, pid) + '/messages', 'POST', { text: reply.text.trim(), quote: reply.quote ? { messageId: reply.quote.messageId, text: reply.quote.text } : undefined });
+      reply.text = ''; reply.quote = null; text.value = ''; drawQuote();
+      requestUpdate(theme.id);
+    } catch (err) { notify(err.message); }
+    finally { reply.busy = false; text.readOnly = false; if (form.isConnected) setSendState(); }
+  };
+  form._setSendState = setSendState;
+  drawQuote();
+  updateThread(theme, pid);
+}
+function updateThread(theme, pid) {
+  const thread = theme.threads.find(t => t.participantId === pid);
+  if (!thread) return;
+  const container = page.querySelector('#messages');
+  const selected = document.getSelection();
+  for (const message of thread.messages) {
+    let node = document.getElementById('message-' + message.id);
+    if (!node) {
+      node = document.createElement('article');
+      node.id = 'message-' + message.id;
+      node.className = 'message ' + (message.role === 'user' ? 'from-user' : 'from-ai');
+      node.dataset.message = message.id;
+      node.tabIndex = -1;
+      node.innerHTML = `<div class="byline">${message.role === 'user' ? 'あなた' : badge(provider(pid)) + esc(provider(pid).name)}</div>
+        ${message.quote ? '<blockquote class="quoted"><a href="' + route(theme.id,pid,message.quote.messageId) + '" data-source="' + esc(message.quote.messageId) + '" title="引用元の返事へ">' + esc(quoteDisplay(message.quote.messageId, message.quote.text)) + ' ↗</a></blockquote>' : ''}<div class="prose"></div>`;
+      container.append(node);
+    }
+    // Stable message elements preserve scroll position and selections while other AIs stream.
+    if (node._text !== message.text && !(selected?.toString() && node.contains(selected.anchorNode))) {
+      node.querySelector('.prose').innerHTML = markdown(message.text, true);
+      node._text = message.text;
+    }
+  }
+  const status = page.querySelector('#thread-state');
+  const failed = ['error', 'quota'].includes(thread.status);
+  const state = JSON.stringify([thread.status, thread.error]);
+  if (status.dataset.state !== state) {
+    status.dataset.state = state;
+    status.innerHTML = failed ? `<div class="issue"><b>${statusLabel(thread)}</b> ${esc(thread.error || '')}
+      <button type="button" class="text-action" data-retry-thread>もう一度試す</button></div>` :
+      thread.status === 'streaming' ? '<p class="thinking">返事を生成中…</p>' : '';
+  }
+  page.querySelector('#reply')._setSendState();
+}
+
+function selectQuote() {
+  const button = document.querySelector('#quote-action');
+  if (!button) return;
+  button.hidden = true;
+  button._quote = null;
+  const selection = document.getSelection();
+  const text = selection?.toString().trim();
+  if (!text || !selection.rangeCount) return;
+  const range = selection.getRangeAt(0);
+  const block = selection.anchorNode?.parentElement?.closest('.from-ai .prose');
+  if (!block || !block.contains(range.commonAncestorContainer)) return;
+  const message = block.closest('.message');
+  const quote = selectedSource(block, range, message._text || '');
+  if (!quote.trim()) return;
+  button._quote = { messageId: message.dataset.message, text: quote, display: text };
+  const bounds = range.getBoundingClientRect();
+  if (bounds.bottom < 0 || bounds.top > window.innerHeight) return;
+  button.hidden = false;
+  const x = Math.min(window.innerWidth - button.offsetWidth - 8, Math.max(8, bounds.left));
+  const y = bounds.top >= button.offsetHeight + 10 ? bounds.top - button.offsetHeight - 6 : Math.min(window.innerHeight - button.offsetHeight - 6, bounds.bottom + 5);
+  button.style.left = x + 'px';
+  button.style.top = y + 'px';
+}
+document.addEventListener('selectionchange', () => {
+  selectQuote();
+  // If the last delta arrived during selection, update its source after release.
+  if (!document.getSelection()?.toString() && current && screen?.pid && page.querySelector('#messages')) updateThread(current, screen.pid);
+});
+window.addEventListener('resize', selectQuote);
+window.addEventListener('scroll', selectQuote, { passive: true });
+document.addEventListener('keydown', event => {
+  const button = document.querySelector('#quote-action');
+  if (event.altKey && event.code === 'KeyQ' && button && !button.hidden) {
+    event.preventDefault(); button.click();
+  }
+});
+
+function memoryView(memories) {
+  crumbs('僕について');
+  page.innerHTML = `<section class="memories"><a class="back" href="#/">← トップ</a><h1>僕についてのメモ</h1>
+    <p class="intro">新しいテーマを始めるとき、すべての参加者に共有します。</p><div id="memory-list"></div></section>`;
+  const list = page.querySelector('#memory-list');
+  if (!memories.length) list.innerHTML = '<div class="empty-state">まだメモはありません。会話から、あなたが話したことや好みを少しずつ記録します。</div>';
+  for (const memory of memories) {
+    const item = document.createElement('section');
+    item.className = 'memory-item';
+    function draw() {
+      item.innerHTML = `<div class="memory-head"><small>${memory.kind === 'inferred' ? '会話からの推測' : '本人の発言'}</small>
+        <button class="text-action" type="button" data-edit>編集</button></div>
+        <p>${esc(memory.text)}</p><details><summary>根拠になった発言</summary>${(memory.sources || []).map(s =>
+          `<a class="source" href="${route(s.themeId, s.participantId, s.messageId)}">${esc(s.text || '元の投稿を開く')} ↗</a>`).join('')}</details>`;
+      item.querySelector('[data-edit]').onclick = edit;
+    }
+    function edit() {
+      item.innerHTML = `<form><label>メモを編集<textarea required rows="3">${esc(memory.text)}</textarea></label><div class="memory-tools">
+        <button class="text-action danger" type="button" data-delete>削除</button><button class="quiet" type="button" data-cancel>キャンセル</button>
+        <button class="primary">保存</button></div></form>`;
+      const form = item.querySelector('form');
+      const input = item.querySelector('textarea');
+      input.focus();
+      item.querySelector('[data-cancel]').onclick = draw;
+      item.querySelector('[data-delete]').onclick = async () => {
+        if (!window.confirm('このメモを削除しますか？')) return;
+        form.inert = true;
+        try { await api('memories/' + encodeURIComponent(memory.id), 'DELETE'); item.remove(); if (!list.children.length && list.isConnected) memoryView([]); }
+        catch (err) { notify(err.message); form.inert = false; }
+      };
+      form.onsubmit = async event => {
+        event.preventDefault();
+        const text = input.value.trim();
+        if (!text) return;
+        form.inert = true;
+        try { await api('memories/' + encodeURIComponent(memory.id), 'PATCH', { text }); memory.text = text; draw(); }
+        catch (err) { notify(err.message); form.inert = false; }
+      };
+    }
+    list.append(item); draw();
+  }
+}
+
+async function navigate() {
+  const version = ++revision;
+  current = null;
+  document.body.classList.remove('show-nav');
+  document.querySelector('#nav-toggle').setAttribute('aria-expanded', 'false');
+  try {
+    screen = parseRoute();
+    updateHistory();
+    if (screen.view === 'home') {
+      crumbs('新しいテーマ');
+      compose(page, providers, draft, (theme, reveal) => {
+        draft = homeDraft(); addToHistory(theme);
+        if (reveal) location.hash = route(theme.id);
+        else if (screen?.view === 'home') navigate();
+      }, notify);
+    } else {
+      page.innerHTML = '<p class="muted">読み込み中…</p>';
+      if (screen.view === 'memory') {
+        const memories = await api('memories');
+        if (version === revision) memoryView(memories);
+      } else {
+        const theme = await api(endpoint(screen.id));
+        if (version !== revision) return;
+        current = theme;
+        if (screen.pid) showThread(theme, screen.pid);
+        else overview(theme);
+        if (screen.messageId) document.getElementById('message-' + screen.messageId)?.scrollIntoView({ block: 'center' });
+        if (theme.threads.some(t => t.status === 'streaming')) requestUpdate(theme.id);
+      }
+    }
+  } catch (err) {
+    if (version === revision) page.innerHTML = `<div class="issue">${esc(err.message)} <a href="#/">トップに戻る</a></div>`;
+  }
+}
+let dirty = false;
+let updating = false;
+async function requestUpdate(themeId) {
+  if (screen?.id !== themeId || !current) return;
+  dirty = true;
+  if (updating) return;
+  updating = true;
+  try {
+    while (dirty && current) {
+      dirty = false;
+      const version = revision;
+      const id = screen.id;
+      const theme = await api(endpoint(id) + '?omitRoot=1');
+      if (revision !== version) continue;
+      current = { ...current, ...theme, root: theme.root || current.root };
+      if (screen.pid) updateThread(current, screen.pid);
+      else updateCards(current);
+    }
+  } catch (err) { notify(err.message); }
+  finally { updating = false; }
+}
+
+page.addEventListener('click', async event => {
+  const source = event.target.closest('[data-source]');
+  if (source && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+    const target = document.getElementById('message-' + source.dataset.source);
+    if (target) { event.preventDefault(); target.focus({ preventScroll: true }); target.scrollIntoView({ block: 'center' }); }
+    return;
+  }
+  const control = event.target.closest('[data-add],[data-retry-thread]');
+  if (!control || control.disabled || !current) return;
+  const id = current.id;
+  control.disabled = true;
+  try {
+    if (control.hasAttribute('data-add')) await api(endpoint(id) + '/threads', 'POST', { participantId: control.dataset.add });
+    else await api(threadEndpoint(id, screen.pid) + '/retry', 'POST', {});
+    requestUpdate(id);
+  } catch (err) { notify(err.message); }
+  finally { control.disabled = false; }
+});
+document.querySelector('#nav-toggle').onclick = event => {
+  event.currentTarget.setAttribute('aria-expanded', document.body.classList.toggle('show-nav') ? 'true' : 'false');
+};
+async function start() {
+  [providers, themes] = await Promise.all([api('providers'), api('themes')]);
+  window.addEventListener('hashchange', navigate);
+  await navigate();
+  const events = new EventSource('/api/events');
+  events.addEventListener('update', event => {
+    const { themeId } = JSON.parse(event.data);
+    requestUpdate(themeId);
+  });
+  // Reconcile changes made before the SSE connection opened, or while it was offline.
+  events.onopen = () => { if (screen?.id) requestUpdate(screen.id); };
+}
+start().catch(err => { page.innerHTML = `<div class="issue">${esc(err.message)} <button class="text-action" id="reload">再読み込み</button></div>`; page.querySelector('#reload').onclick = () => location.reload(); });
