@@ -5,7 +5,7 @@ export function answerModelLabel(model) {
   return '指定：' + (model.requested ?? '接続先の既定') + '　実モデル：' + (model.actual ?? '未報告');
 }
 
-function modelForm(setting, { id, label, model, changed, save, notify }) {
+function modelForm(setting, { id, label, modelLabel = setting.name + ' のモデル', model, changed, save, notify }) {
   const form = document.createElement('form');
   form.className = 'model-setting';
   const fallback = setting.defaultModel ? '接続の既定（' + setting.defaultModel + '）' : '接続先の既定';
@@ -14,8 +14,8 @@ function modelForm(setting, { id, label, model, changed, save, notify }) {
     <div class="model-fields"><select id="${id}"><option value="">${esc(fallback)}</option>
     ${choices.map(choice => `<option value="${esc(choice)}">${esc(choice)}</option>`).join('')}
     <option value="@custom">モデルIDを入力…</option></select>
-    <input aria-label="${esc(setting.name)} のモデルID" placeholder="モデルID" maxlength="128" autocomplete="off" spellcheck="false" hidden></div>
-    <button class="quiet" type="submit" aria-label="${esc(setting.name)} のモデルを保存">保存</button>`;
+    <input aria-label="${esc(modelLabel)}ID" placeholder="モデルID" maxlength="128" autocomplete="off" spellcheck="false" hidden></div>
+    <button class="quiet" type="submit" aria-label="${esc(modelLabel)}を保存">保存</button>`;
   const select = form.querySelector('select');
   const input = form.querySelector('input');
   const button = form.querySelector('button');
@@ -76,7 +76,7 @@ export function showSettings(page, settings, notify, side) {
         return side;
       } finally { provider.disabled = false; }
     };
-    box.append(modelForm(setting, { id: 'side-model', label: 'モデル', model: setting.id === side.providerId ? side.model : null,
+    box.append(modelForm(setting, { id: 'side-model', label: 'モデル', modelLabel: 'ちょっと聞くのモデル', model: setting.id === side.providerId ? side.model : null,
       changed: model => side.providerId !== setting.id || model !== side.model, save, notify }));
   }
   provider.onchange = drawSide;
