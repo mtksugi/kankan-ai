@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { imageTypes, inputErrors, maxArticles, maxImageBytes, maxImages, maxTextChars } from '../public/input-policy.js';
+import { imageTypes, inputErrors, maxArticles, maxImageBytes, maxImages, maxTitleChars, maxTextChars } from '../public/input-policy.js';
 import { articleUrl } from './articles.js';
 
 export function requireValue(value, message, status = 400) {
@@ -120,6 +120,14 @@ export class Store {
     const memory = this.memories().map(({ text, kind }) => ({ text, kind }));
     this.db.prepare('INSERT INTO themes VALUES (?,?,?,?)').run(themeId, title, JSON.stringify(root), JSON.stringify(memory));
     return { themeId, text: root.text };
+  }
+
+  renameTheme(id, value) {
+    const title = string(value, maxTitleChars, `タイトルは1〜${maxTitleChars}文字で入力してください。`).trim();
+    requireValue(!/[\r\n]/.test(title), 'タイトルは1行で入力してください。');
+    const edit = this.db.prepare('UPDATE themes SET title=? WHERE id=?').run(title, id);
+    requireValue(edit.changes, 'テーマが見つかりません。', 404);
+    return { id, title };
   }
 
   listThemes() {

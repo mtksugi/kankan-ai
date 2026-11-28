@@ -1,0 +1,43 @@
+import { api, esc } from './view.js';
+import { maxTitleChars } from './input-policy.js';
+
+export function themeActionsButton(theme) {
+  return `<button type="button" class="theme-options" data-theme-options="${esc(theme.id)}" aria-label="${esc(theme.title)}の操作" title="テーマの操作">⋯</button>`;
+}
+
+export function bindThemeActions(history, findTheme, refresh, notify) {
+  const dialog = document.querySelector('#theme-actions');
+  const form = dialog.querySelector('form');
+  const input = form.elements.title;
+  input.maxLength = maxTitleChars;
+  let target;
+
+  history.addEventListener('click', event => {
+    const button = event.target.closest('[data-theme-options]');
+    if (!button) return;
+    target = findTheme(button.dataset.themeOptions);
+    if (!target) return;
+    input.value = target.title;
+    dialog.showModal();
+    input.select();
+  });
+  form.elements.cancel.onclick = () => dialog.close();
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (form.inert) return;
+    const title = input.value.trim();
+    if (!title) { input.setCustomValidity('タイトルを入力してください。'); input.reportValidity(); return; }
+    form.inert = true;
+    try {
+      await api('themes/' + encodeURIComponent(target.id), 'PATCH', { title });
+      dialog.close();
+      await refresh();
+    } catch (err) { notify(err.message); }
+    finally { form.inert = false; }
+  };
+  input.oninput = () => input.setCustomValidity('');
+  dialog.onclose = () => {
+    input.setCustomValidity('');
+    history.querySelector(`[data-theme-options="${CSS.escape(target.id)}"]`)?.focus();
+  };
+}

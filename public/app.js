@@ -3,6 +3,8 @@ import { api, badge, esc, imageUrl, link, markdown, replyPreview, route, selecte
 import { maxTextChars } from './input-policy.js';
 import { compose, homeDraft, submitWithShortcut } from './compose.js';
 
+import { bindThemeActions, themeActionsButton } from './theme-actions.js';
+
 const page = document.querySelector('#page');
 page.addEventListener('keydown', submitWithShortcut);
 const history = document.querySelector('#history');
@@ -28,9 +30,25 @@ function notify(text) {
   noticeTimer = setTimeout(() => { box.textContent = ''; }, 6500);
 }
 function updateHistory() {
-  history.innerHTML = themes.map(t => `<a href="${route(t.id)}" ${screen?.id === t.id ? 'aria-current="page"' : ''}><span aria-hidden="true">◦</span>${esc(t.title)}</a>`).join('') ||
+  history.innerHTML = themes.map(t => `<div class="history-row"><a href="${route(t.id)}" ${screen?.id === t.id ? 'aria-current="page"' : ''}><span aria-hidden="true">◦</span>${esc(t.title)}</a>${themeActionsButton(t)}</div>`).join('') ||
     '<p class="sidebar-empty">まだテーマはありません</p>';
 }
+let historyVersion = 0;
+async function refreshHistory() {
+  const version = ++historyVersion;
+  const next = await api('themes');
+  if (version !== historyVersion) return;
+  themes = next;
+  updateHistory();
+  const active = current && themes.find(theme => theme.id === current.id);
+  if (active) {
+    current.title = active.title;
+    const heading = page.querySelector('[data-theme-title]');
+    if (heading) heading.textContent = active.title;
+  }
+}
+bindThemeActions(history, id => themes.find(t => t.id === id), refreshHistory, notify);
+
 function addToHistory(theme) {
   if (themes.some(t => t.id === theme.id)) return;
   themes.unshift({ id: theme.id, title: theme.title });
@@ -60,7 +78,7 @@ function materials(root) {
 
 function overview(theme) {
   crumbs('テーマ');
-  page.innerHTML = `<section class="overview"><a class="back" href="#/">← トップ</a><h1>${esc(theme.title)}</h1>
+  page.innerHTML = `<section class="overview"><a class="back" href="#/">← トップ</a><h1 data-theme-title>${esc(theme.title)}</h1>
     ${materials(theme.root)}
     <div class="section-head"><h2>みんなの返事</h2><div id="add-participant"></div></div>
     <div id="cards" class="cards"></div><div class="sr-only" role="status" id="card-status"></div></section>`;
@@ -143,7 +161,7 @@ function showThread(theme, pid) {
   const p = provider(pid);
   crumbs(p.name, route(theme.id));
   page.innerHTML = `<section class="conversation"><a class="back" href="${route(theme.id)}">← みんなの返事</a>
-    <header class="conversation-head">${badge(p)}<div><h1>${esc(p.name)}</h1><p>${esc(theme.title)}</p></div></header>
+    <header class="conversation-head">${badge(p)}<div><h1>${esc(p.name)}</h1><p data-theme-title>${esc(theme.title)}</p></div></header>
     ${materials(theme.root)}<div id="messages"></div><div id="thread-state" role="status"></div>
     <form id="reply"><label for="reply-text">${esc(p.name)} に返信</label>
       <textarea id="reply-text" rows="3" placeholder="続きを話す…" maxlength="${maxTextChars}"></textarea>
@@ -411,6 +429,8 @@ async function start() {
     requestUpdate(themeId);
   });
   // Reconcile changes made before the SSE connection opened, or while it was offline.
-  events.onopen = () => { if (screen?.id) requestUpdate(screen.id); };
+  const syncHistory = () => refreshHistory().catch(err => notify(err.message));
+  events.addEventListener('themes', syncHistory);
+  events.onopen = () => { syncHistory(); if (screen?.id) requestUpdate(screen.id); };
 }
 start().catch(err => { page.innerHTML = `<div class="issue">${esc(err.message)} <button class="text-action" id="reload">再読み込み</button></div>`; page.querySelector('#reload').onclick = () => location.reload(); });
