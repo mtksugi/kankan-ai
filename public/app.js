@@ -1,4 +1,4 @@
-import { api, badge, esc, imageUrl, link, markdown, replyPreview, route, selectedSource } from './view.js';
+import { api, badge, esc, imageUrl, link, markdown, replyPreview, route, selectedSource, userMarkdown } from './view.js';
 import { maxTextChars } from './input-policy.js';
 import { compose, homeDraft, submitWithShortcut } from './compose.js';
 
@@ -48,7 +48,7 @@ function parseRoute() {
 function materials(root) {
   const articles = root.articles || [];
   const images = root.images || [];
-  const body = `<div class="root-text prose">${markdown(root.text)}</div>` +
+  const body = `<div class="root-text prose">${userMarkdown(root.text)}</div>` +
     articles.map(a => `<div class="article"><div class="asset-title">${link(a.title || a.url, a.url)}</div>
       <details><summary>共有した本文</summary><p>${esc(a.text)}</p></details></div>`).join('') +
     (images.length ? '<div class="root-images">' + images.map(i =>
@@ -211,7 +211,7 @@ function updateThread(theme, pid) {
     }
     // Stable message elements preserve scroll position and selections while other AIs stream.
     if (node._text !== message.text && !(selected?.toString() && node.contains(selected.anchorNode))) {
-      node.querySelector('.prose').innerHTML = markdown(message.text, true);
+      node.querySelector('.prose').innerHTML = message.role === 'user' ? userMarkdown(message.text) : markdown(message.text, true);
       node._text = message.text;
     }
   }
