@@ -64,17 +64,19 @@ export function createApp({ dbPath, providers, learn = () => {} }) {
   let noticeTimer;
   let closing;
 
+  function publish(type, data) {
+    const event = 'event: ' + type + '\ndata: ' + JSON.stringify(data) + '\n\n';
+    for (const client of clients) {
+      if (client.writableLength > 128_000) client.destroy();
+      else client.write(event);
+    }
+  }
+
   function announce(themeId) {
     dirty.add(themeId);
     if (noticeTimer) return;
     noticeTimer = setTimeout(() => {
-      for (const themeId of dirty) {
-        const event = 'event: update\ndata: ' + JSON.stringify({ themeId }) + '\n\n';
-        for (const client of clients) {
-          if (client.writableLength > 128_000) client.destroy();
-          else client.write(event);
-        }
-      }
+      for (const themeId of dirty) publish('update', { themeId });
       dirty.clear();
       noticeTimer = null;
     }, 65);
@@ -140,6 +142,7 @@ export function createApp({ dbPath, providers, learn = () => {} }) {
     const url = new URL(req.url, 'http://localhost');
     const path = url.pathname;
     const method = req.method;
+    const themePath = path.match(/^\/api\/themes\/([\w-]+)$/);
     if (method === 'GET') {
       if (path === '/api/events') {
         res.writeHead(200, { 'Content-Type': 'text/event-stream', Connection: 'keep-alive' });
@@ -151,12 +154,16 @@ export function createApp({ dbPath, providers, learn = () => {} }) {
       if (path === '/api/providers') return json(res, 200, providers.map(({ id, name }) => ({ id, name })));
       if (path === '/api/memories') return json(res, 200, store.memories());
       if (path === '/api/themes') return json(res, 200, store.listThemes());
-      const theme = path.match(/^\/api\/themes\/([\w-]+)$/);
-      if (theme) return json(res, 200, store.theme(theme[1], url.searchParams.get('omitRoot') === '1'));
+      if (themePath) return json(res, 200, store.theme(themePath[1], url.searchParams.get('omitRoot') === '1'));
       return staticAsset(path, res);
     }
 
     const body = method === 'POST' || method === 'PATCH' ? await jsonBody(req) : {};
+    if (themePath && method === 'PATCH') {
+      const change = store.renameTheme(themePath[1], body.title);
+      publish('themes', change);
+      return json(res, 200, change);
+    }
     if (method === 'POST' && path === '/api/articles') {
       try { return json(res, 200, await fetchArticle(body.url)); }
       catch { return json(res, 422, { error: '記事を読み込めませんでした。本文を貼るか、スクリーンショットを添えてください。' }); }
@@ -173,6 +180,7 @@ export function createApp({ dbPath, providers, learn = () => {} }) {
         remember(themeId, null, null, text);
         return themeId;
       });
+      publish('themes', { id: themeId });
       for (const task of tasks) launch(...task);
       return json(res, 201, store.theme(themeId));
     }

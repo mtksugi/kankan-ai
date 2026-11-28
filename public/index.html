@@ -26,6 +26,17 @@
       <main id="page" tabindex="-1"><p class="muted">読み込み中…</p></main>
     </div>
   </div>
+  <dialog id="theme-actions" aria-labelledby="theme-actions-heading">
+    <form>
+      <h2 id="theme-actions-heading">テーマの編集</h2>
+      <label for="theme-title">タイトル</label>
+      <input id="theme-title" name="title" required autocomplete="off">
+      <div class="theme-actions-footer">
+        <button class="quiet" type="button" name="cancel">キャンセル</button>
+        <button class="primary" type="submit">保存</button>
+      </div>
+    </form>
+  </dialog>
   <div id="notification" role="status" aria-live="polite"></div>
   <noscript>KanKan AIの利用にはJavaScriptを有効にしてください。</noscript>
 </body>

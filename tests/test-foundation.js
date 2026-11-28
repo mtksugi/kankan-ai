@@ -201,3 +201,21 @@ test('interleaved quote sources survive saving; only the author’s comments ent
     assert.equal(saved.text, text);
   } finally { store.db.close(); }
 });
+
+test('renaming validates the title and persists it independently of the original post', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'kankan-title-'));
+  const options = { dbPath: join(dir, 'data.db'), providers: [{ id: 'a', name: 'A', async *generate() { yield '返事'; } }] };
+  let app = await listen(options);
+  t.after(async () => { await app.close(); await rm(dir, { recursive: true, force: true }); });
+  const theme = await app.api('themes', { text: '投稿', participants: ['a'] }, { status: 201 });
+  await finished(app.api, theme.id);
+  for (const title of [' ', '複数\n行', 'a'.repeat(129)]) {
+    await app.api('themes/' + theme.id, { title }, { method: 'PATCH', status: 400 });
+  }
+  await app.api('themes/missing', { title: '別テーマ' }, { method: 'PATCH', status: 404 });
+  await app.api('themes/' + theme.id, { title: ' 変更後 ' }, { method: 'PATCH' });
+  await app.close();
+  app = await listen(options);
+  assert.deepEqual(await app.api('themes'), [{ id: theme.id, title: '変更後' }]);
+  assert.equal((await app.api('themes/' + theme.id)).root.text, '投稿');
+});
