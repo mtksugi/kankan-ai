@@ -38,8 +38,28 @@ async function refreshHistory() {
   const version = ++historyVersion;
   const next = await api('themes');
   if (version !== historyVersion) return;
+  const remaining = new Set(next.map(t => t.id));
+  for (const theme of themes) {
+    if (remaining.has(theme.id)) continue;
+    const prefix = route(theme.id) + '/';
+    for (const key of replyDrafts.keys()) if (key.startsWith(prefix)) replyDrafts.delete(key);
+    const dialog = document.querySelector('#theme-actions');
+    if (dialog.open && dialog.dataset.themeId === theme.id) dialog.close();
+    for (const source of page.querySelectorAll('.source')) {
+      const href = source.getAttribute('href');
+      if (href === route(theme.id) || href.startsWith(prefix)) {
+        const details = source.parentElement;
+        source.remove();
+        if (!details.querySelector('.source')) details.append('元の発言はありません。');
+      }
+    }
+  }
   themes = next;
   updateHistory();
+  if (screen?.id && !remaining.has(screen.id)) {
+    location.replace('#/');
+    return;
+  }
   const active = current && themes.find(theme => theme.id === current.id);
   if (active) {
     current.title = active.title;
@@ -50,6 +70,7 @@ async function refreshHistory() {
 bindThemeActions(history, id => themes.find(t => t.id === id), refreshHistory, notify);
 
 function addToHistory(theme) {
+  historyVersion++;
   if (themes.some(t => t.id === theme.id)) return;
   themes.unshift({ id: theme.id, title: theme.title });
   updateHistory();
@@ -303,10 +324,11 @@ function memoryView(memories) {
     const item = document.createElement('section');
     item.className = 'memory-item';
     function draw() {
+      const sources = (memory.sources || []).filter(ref => themes.some(t => t.id === ref.themeId));
       item.innerHTML = `<div class="memory-head"><small>${memory.kind === 'inferred' ? '会話からの推測' : '本人の発言'}</small>
         <button class="text-action" type="button" data-edit>編集</button></div>
-        <p>${esc(memory.text)}</p><details><summary>根拠になった発言</summary>${(memory.sources || []).map(s =>
-          `<a class="source" href="${route(s.themeId, s.participantId, s.messageId)}">${esc(s.text || '元の投稿を開く')} ↗</a>`).join('')}</details>`;
+        <p>${esc(memory.text)}</p><details><summary>根拠になった発言</summary>${sources.length ? sources.map(s =>
+          `<a class="source" href="${route(s.themeId, s.participantId, s.messageId)}">${esc(s.text || '元の投稿を開く')} ↗</a>`).join('') : '元の発言はありません。'}</details>`;
       item.querySelector('[data-edit]').onclick = edit;
     }
     function edit() {

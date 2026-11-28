@@ -83,6 +83,10 @@ export class Store {
         id TEXT PRIMARY KEY, text TEXT NOT NULL, kind TEXT NOT NULL,
         sources TEXT NOT NULL DEFAULT '[]', suppressed INTEGER NOT NULL DEFAULT 0
       );
+      CREATE TABLE IF NOT EXISTS memory_observations (
+        memoryId TEXT NOT NULL, themeId TEXT NOT NULL, source TEXT NOT NULL,
+        PRIMARY KEY(memoryId,themeId)
+      );
       UPDATE threads SET status='error', error='前回の生成が中断されました。' WHERE status='streaming';
     `);
   }
@@ -120,6 +124,23 @@ export class Store {
     const memory = this.memories().map(({ text, kind }) => ({ text, kind }));
     this.db.prepare('INSERT INTO themes VALUES (?,?,?,?)').run(themeId, title, JSON.stringify(root), JSON.stringify(memory));
     return { themeId, text: root.text };
+  }
+
+  deleteTheme(id) {
+    this.transaction(() => {
+      this.themeRow(id, 'id');
+      this.db.prepare('DELETE FROM messages WHERE themeId=?').run(id);
+      this.db.prepare('DELETE FROM threads WHERE themeId=?').run(id);
+      this.db.prepare('DELETE FROM memory_observations WHERE themeId=?').run(id);
+      // Keep the shared profile, including hand edits; remove excerpts of this conversation.
+      this.db.prepare(`UPDATE memories SET sources=(
+        SELECT json_group_array(json(value)) FROM json_each(memories.sources)
+        WHERE json_extract(value, '$.themeId') IS NOT ?
+      ) WHERE EXISTS (
+        SELECT 1 FROM json_each(memories.sources) WHERE json_extract(value, '$.themeId')=?
+      )`).run(id, id);
+      this.db.prepare('DELETE FROM themes WHERE id=?').run(id);
+    });
   }
 
   renameTheme(id, value) {

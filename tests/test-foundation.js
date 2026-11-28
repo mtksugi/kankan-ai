@@ -219,3 +219,48 @@ test('renaming validates the title and persists it independently of the original
   assert.deepEqual(await app.api('themes'), [{ id: theme.id, title: '変更後' }]);
   assert.equal((await app.api('themes/' + theme.id)).root.text, '投稿');
 });
+
+test('deleting a theme cancels its generation and removes only its data and evidence', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'kankan-remove-'));
+  const dbPath = join(dir, 'data.db');
+  let aborted = false;
+  let entered;
+  const running = new Promise(resolve => { entered = resolve; });
+  const options = { dbPath, providers: [{ id: 'a', name: 'A', async *generate({ root, signal }) {
+    if (root.text !== '削除する') { yield '元の回答'; return; }
+    yield '途中';
+    entered();
+    await new Promise(resolve => signal.addEventListener('abort', () => { aborted = true; resolve(); }, { once: true }));
+    yield '遅延した応答';
+  } }], learn({ db, themeId, text }) {
+    const source = { themeId, text };
+    const row = db.prepare("SELECT sources FROM memories WHERE id='shared'").get();
+    const sources = [...JSON.parse(row?.sources ?? '[]'), source];
+    db.prepare(`INSERT INTO memories(id,text,kind,sources) VALUES('shared','共通メモ','explicit',?)
+      ON CONFLICT(id) DO UPDATE SET sources=excluded.sources`).run(JSON.stringify(sources));
+    db.prepare('INSERT INTO memory_observations VALUES(?,?,?)').run('shared', themeId, JSON.stringify(source));
+  } };
+  let app = await listen(options);
+  t.after(async () => { await app.close(); await rm(dir, { recursive: true, force: true }); });
+  const kept = await app.api('themes', { text: '保持する', participants: ['a'] }, { status: 201 });
+  const before = await finished(app.api, kept.id);
+  const removed = await app.api('themes', { ...seed, text: '削除する', participants: ['a'] }, { status: 201 });
+  await running;
+  await app.api('themes/' + removed.id, undefined, { method: 'DELETE' });
+  assert.equal(aborted, true);
+  await app.api('themes/' + removed.id, undefined, { status: 404 });
+  await app.api('themes/' + removed.id + '/threads', { participantId: 'a' }, { status: 404 });
+  await app.close();
+  const db = new Store(dbPath).db;
+  try {
+    const remaining = db.prepare('SELECT themeId FROM memory_observations').all();
+    assert.deepEqual(remaining.map(ref => ref.themeId), [kept.id]);
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+  } finally { db.close(); }
+  app = await listen(options);
+  assert.deepEqual(await app.api('themes'), [{ id: kept.id, title: kept.title }]);
+  assert.deepEqual(await app.api('themes/' + kept.id), before);
+  const [memory] = await app.api('memories');
+  assert.equal(memory.text, '共通メモ');
+  assert.deepEqual(memory.sources, [{ themeId: kept.id, text: '保持する' }]);
+});

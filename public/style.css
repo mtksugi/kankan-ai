@@ -193,3 +193,5 @@ details summary { color: var(--mute); font-size: 13px; }
 #theme-actions label { display: block; margin: 18px 0 5px; font-size: 13px; font-weight: 600; }
 #theme-actions input { width: 100%; padding: 9px 10px; border: 1px solid #aeb8a7; border-radius: 5px; background: #fff; }
 .theme-actions-footer { display: flex; gap: 8px; justify-content: flex-end; margin-top: 20px; }
+
+.theme-actions-footer .danger { margin-right: auto; color: #874d3a; }

@@ -75,10 +75,6 @@ function selfDescription(sentence) {
 
 export function learn({ db, themeId, participantId, messageId, text }) {
   if (typeof text !== 'string' || !text.trim()) return;
-  db.exec(`CREATE TABLE IF NOT EXISTS memory_observations(
-    memoryId TEXT NOT NULL, themeId TEXT NOT NULL, source TEXT NOT NULL,
-    PRIMARY KEY(memoryId,themeId)
-  )`);
   // Keep evidence verbatim and skip sentences containing a pasted quotation:
   // removing its words could silently turn "僕は『X』..." into another claim.
   const masked = text.slice(0, 100_000).replace(quotes, match => match.replace(/[^\n]/g, '\uFFFC'));
