@@ -1,3 +1,4 @@
+import { quoteBlock, replyParts } from '../public/quotes.js';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -139,7 +140,11 @@ export class Store {
 
   messages(themeId, participantId) {
     return this.db.prepare('SELECT id,role,text,quote FROM messages WHERE themeId=? AND participantId=? ORDER BY rowid').all(themeId, participantId)
-      .map(({ quote, ...message }) => quote ? { ...message, quote: JSON.parse(quote) } : message);
+      .map(({ quote, ...message }) => {
+        if (!quote) return message;
+        const stored = JSON.parse(quote);
+        return Array.isArray(stored) ? { ...message, quotes: stored } : { ...message, quote: stored };
+      });
   }
 
   theme(themeId, omitRoot = false) {
@@ -168,20 +173,43 @@ export class Store {
     requireValue(thread.status !== 'streaming', '回答の完了を待ってください。', 409);
     const first = this.db.prepare("SELECT text FROM messages WHERE themeId=? AND participantId=? AND role='assistant' ORDER BY rowid LIMIT 1").get(themeId, participantId);
     requireValue(first?.text.trim(), '最初の回答を再試行してから返信してください。', 409);
-    const text = string(body.text, maxTextChars, '返信を入力してください。').trim();
-    let quote = null;
-    if (body.quote != null) {
-      const { messageId, text: excerpt } = body.quote;
-      string(messageId, 64, '引用元を確認してください。');
-      string(excerpt, maxTextChars, '引用する箇所を選んでください。');
-      const source = this.db.prepare("SELECT text FROM messages WHERE id=? AND themeId=? AND participantId=? AND role='assistant'").get(messageId, themeId, participantId);
-      requireValue(source?.text.includes(excerpt), '引用はこの相手の回答から選んでください。');
-      quote = { messageId, text: excerpt };
+    const submittedText = string(body.text, maxTextChars, '返信を入力してください。');
+    // Keep offsets relative to exactly the text the user edited and submitted.
+    const text = body.quotes?.length ? submittedText : submittedText.trim();
+    const sourceQuery = this.db.prepare("SELECT text FROM messages WHERE id=? AND themeId=? AND participantId=? AND role='assistant'");
+    const sourceTexts = new Map();
+    function validateQuote(value) {
+      requireValue(value && typeof value === 'object', '引用元を確認してください。');
+      const messageId = string(value.messageId, 64, '引用元を確認してください。');
+      const excerpt = string(value.text, maxTextChars, '引用する箇所を選んでください。');
+      if (!sourceTexts.has(messageId)) sourceTexts.set(messageId, sourceQuery.get(messageId, themeId, participantId)?.text);
+      requireValue(sourceTexts.get(messageId)?.includes(excerpt), '引用はこの相手の回答から選んでください。');
+      return { messageId, text: excerpt };
     }
-    const userId = this.addMessage(themeId, participantId, 'user', text, quote);
+
+    let savedQuote = null, authoredText = text;
+    if (body.quotes !== undefined) {
+      requireValue(Array.isArray(body.quotes) && body.quote == null, '引用の形式を確認してください。');
+      let end = 0;
+      const quotes = body.quotes.map(value => {
+        const quote = validateQuote(value);
+        const { start } = value;
+        const block = quoteBlock(quote.text);
+        requireValue(Number.isSafeInteger(start) && start >= end && text.startsWith(block, start), '返信文と引用箇所が一致しません。');
+        end = start + block.length;
+        return { ...quote, start };
+      });
+      if (quotes.length) {
+        savedQuote = quotes;
+        authoredText = replyParts(text, quotes).filter(part => !part.quote).map(part => part.text).join('\n').trim();
+      }
+    } else if (body.quote != null) {
+      savedQuote = validateQuote(body.quote);
+    }
+    const userId = this.addMessage(themeId, participantId, 'user', text, savedQuote);
     const answerId = this.addMessage(themeId, participantId, 'assistant', '');
     this.status(themeId, participantId, 'streaming');
-    return { answerId, userId, text };
+    return { answerId, userId, text: authoredText };
   }
 
   retry(themeId, participantId) {

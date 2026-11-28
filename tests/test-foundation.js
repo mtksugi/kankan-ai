@@ -175,3 +175,29 @@ test('live updates expose partial replies; closing aborts an active run and SSE'
   assert.equal(aborted, true);
   await reader.cancel().catch(() => {});
 });
+
+test('interleaved quote sources survive saving; only the author’s comments enter memory', () => {
+  const store = new Store(':memory:');
+  try {
+    const { themeId } = store.createTheme({ text: '小さな庭について' });
+    const source = store.addThread(themeId, 'a');
+    const other = store.addThread(themeId, 'b');
+    store.append(source, '春の桜。\n秋の紅葉。');
+    store.append(other, '春の桜。');
+    store.status(themeId, 'a', 'done');
+    const text = '> 春の桜。\n\nどんな桜？\n\n> 秋の紅葉。\n\n木の名前は？';
+    const quotes = [
+      { start: 0, messageId: source, text: '春の桜。' },
+      { start: text.indexOf('> 秋'), messageId: source, text: '秋の紅葉。' },
+    ];
+    assert.throws(() => store.reply(themeId, 'a', { text, quotes: [{ ...quotes[0], messageId: other }] }), /この相手/);
+    assert.throws(() => store.reply(themeId, 'a', { text, quotes: quotes.toReversed() }), /一致/);
+    const result = store.reply(themeId, 'a', { text, quotes });
+    assert.match(result.text, /どんな桜？/);
+    assert.match(result.text, /木の名前は？/);
+    assert.doesNotMatch(result.text, /春の桜|秋の紅葉/);
+    const saved = store.context(themeId, 'a', result.answerId).history.at(-1);
+    assert.deepEqual(saved.quotes, quotes);
+    assert.equal(saved.text, text);
+  } finally { store.db.close(); }
+});
