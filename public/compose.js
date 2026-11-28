@@ -2,6 +2,18 @@ import { api, articleUrls, badge, esc, imageUrl, link } from './view.js';
 
 import { imageTypes, inputErrors, maxArticles, maxImageBytes, maxImages, maxTextChars } from './input-policy.js';
 
+// Use the same submitter as a button click, including its validity and busy state.
+export function submitWithShortcut(event) {
+  if (event.key !== 'Enter' || !event.ctrlKey || event.shiftKey || event.altKey || event.metaKey ||
+      event.isComposing || event.keyCode === 229 || event.repeat) return;
+  const input = event.target;
+  if (!input.matches('#theme-input, #reply-text')) return;
+  const send = input.form?.querySelector('button.primary');
+  if (!send || send.disabled || input.readOnly || input.closest('[inert]')) return;
+  event.preventDefault();
+  input.form.requestSubmit(send);
+}
+
 export function homeDraft() {
   return { text: '', articles: new Map(), images: [], participants: null, busy: false };
 }
@@ -32,7 +44,7 @@ export function compose(page, providers, draft, onCreated, notify) {
       <fieldset class="participant-field"><legend>誰に聞く？</legend><div class="chips">${providers.map(p =>
         `<label class="chip"><input type="checkbox" value="${esc(p.id)}"${draft.participants.has(p.id) ? ' checked' : ''}>${badge(p)}<span>${esc(p.name)}</span><span class="tick" aria-hidden="true">✓</span></label>`
       ).join('')}</div></fieldset>
-      <div class="submit-line"><button class="primary">テーマを送る <span aria-hidden="true">↗</span></button></div>
+      <div class="submit-line"><button class="primary" aria-keyshortcuts="Control+Enter" title="Ctrl＋Enter で送信">テーマを送る <span aria-hidden="true">↗</span></button></div>
     </form></section>`;
   const form = page.querySelector('form');
   const input = form.querySelector('textarea');
