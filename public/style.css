@@ -49,7 +49,9 @@ h2 { font: 600 19px/1.5 var(--serif); }
 #breadcrumbs a { text-decoration: none; color: inherit; }
 #breadcrumbs b { font-weight: 550; color: #373c33; }
 #breadcrumbs span { color: #a1a497; }
-.nav-toggle { display: none; }
+.nav-toggle, #sidebar[popover]:not(:popover-open) { display: none; }
+.workspace:has(#sidebar[popover]) .nav-toggle { display: inline-block; min-width: 32px; min-height: 32px; }
+#history :focus-visible { outline-offset: -2px; }
 #page { max-width: 1010px; margin: 0 auto; padding: 44px clamp(22px, 5vw, 80px) 100px; }
 .home { max-width: 780px; margin: clamp(18px, 6vh, 80px) auto 0; }
 .home-intro { display: flex; align-items: center; gap: 19px; margin-bottom: 38px; }
@@ -161,10 +163,8 @@ details summary { color: var(--mute); font-size: 13px; }
 }
 @media (max-width: 620px) {
   .workspace { display: block; }
-  #sidebar { display: none; }
-  .show-nav #sidebar { display: flex; position: fixed; z-index: 5; left: 0; top: 58px; width: 235px; height: calc(100dvh - 58px); box-shadow: 5px 5px 18px #232c241c; }
+  #sidebar:popover-open { display: flex; position: fixed; inset: 58px auto auto 0; margin: 0; border: 0; border-right: 1px solid var(--line); color: var(--ink); width: min(235px, 100%); height: calc(100dvh - 58px); box-shadow: 5px 5px 18px #232c241c; }
   .topbar { height: 58px; padding: 0 16px; }
-  .nav-toggle { display: inline-block; }
   .home-intro { gap: 12px; margin-bottom: 22px; }
 
 }
@@ -195,7 +195,7 @@ details summary { color: var(--mute); font-size: 13px; }
 .theme-menu button:hover, .theme-menu button:focus-visible { background: var(--soft); }
 .theme-menu button:focus-visible { outline-offset: -2px; }
 .theme-menu [data-remove] { color: #874d3a; }
-#history .history-row:has(.theme-rename) > :is(a, .theme-options) { display: none; }
+#history .history-row[data-editing] > :is(a, .theme-options) { display: none; }
 .theme-rename { width: 100%; padding: 5px; }
 .theme-rename input { width: 100%; padding: 6px 8px; border: 1px solid #aeb8a7; border-radius: 5px; background: var(--surface); font-size: 14px; }
 .theme-rename input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

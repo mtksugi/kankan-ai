@@ -21,17 +21,18 @@ function editTitle(row, title, restore, save) {
   form.className = 'theme-rename';
   form.innerHTML = `<input name="title" aria-label="新しいテーマ名" required maxlength="${maxTitleChars}" autocomplete="off">
     <p role="alert"></p><div><button type="button" class="quiet" name="cancel">取消</button><button class="primary">保存</button></div>`;
+  row.dataset.editing = '';
   row.append(form);
   const input = form.elements.title;
   input.value = title;
   input.focus({ preventScroll: true });
   input.select();
-  const close = () => {
-    const focused = form.contains(document.activeElement);
+  const close = (returnFocus = form.contains(document.activeElement)) => {
     form.remove();
-    if (focused) restore();
+    delete row.dataset.editing;
+    if (returnFocus) restore();
   };
-  form.elements.cancel.onclick = () => { if (!input.readOnly) close(); };
+  form.elements.cancel.onclick = () => { if (!input.readOnly) close(true); };
   // Some browsers dispatch the final Enter immediately after compositionend.
   let confirmingComposition = false;
   const skipCompositionSubmit = () => {
@@ -48,7 +49,7 @@ function editTitle(row, title, restore, save) {
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
-      if (!input.readOnly) close();
+      if (!input.readOnly) close(true);
     }
   };
   const error = form.querySelector('[role=alert]');
