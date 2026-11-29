@@ -258,6 +258,9 @@ export function createApp({ dbPath, providers, learn = () => {}, usage = createU
       return json(res, 201, store.theme(themeId));
     }
 
+    if (path === '/api/memories' && method === 'POST') {
+      return json(res, 200, { added: store.importMemories(body.items) });
+    }
     const memory = path.match(/^\/api\/memories\/([\w-]+)$/);
     if (memory && ['PATCH', 'DELETE'].includes(method)) {
       if (method === 'PATCH') requireValue(typeof body.text === 'string', 'メモの内容を確認してください。');
