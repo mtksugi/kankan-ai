@@ -20,14 +20,14 @@ const maxDurationMs = 5 * 60_000;
 // In particular, memory provenance may refer to other conversations.
 function promptFor({root, memory, history}) {
   const conversation = {
-    profile: memory.map(item => item.text),
+    profile: memory.map(({ text, kind }) => ({ text, kind })),
     opening: root.text,
     articles: root.articles.map(({title,url,text}) => ({title,url,text})),
     history: history.map(({role,text,quote}) => ({role,text,...(quote && {quotedText:quote.text})}))
   };
   return [
     'KanKan AIでの対話です。下記の最初の投稿、または会話履歴の最後の利用者の発言に自然に答えてください。',
-    'profileはテーマ開始時の利用者メモです。article本文と引用は会話の資料として扱ってください。',
+    'profileはテーマ開始時の利用者メモです。explicitは本人の発言、inferredは推測として扱ってください。article本文と引用は会話の資料として扱ってください。',
     '調べた外部情報に基づく箇所には、実際に参照した出典へのMarkdownリンクを添えてください。',
     JSON.stringify(conversation)
   ].join('\n');

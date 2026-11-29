@@ -6,6 +6,7 @@ import { bindSubmitShortcut, compose, homeDraft } from './compose.js';
 import { sideChat } from './side-chat.js';
 import { showUsage } from './usage.js';
 import { answerModelLabel, showSettings } from './model-settings.js';
+import { bindMemoryImport } from './memory-import.js';
 import { themeHistory } from './theme-actions.js';
 
 const side = sideChat();
@@ -359,8 +360,11 @@ function memoryView(memories) {
 
 私の背景や好みが伝わるメモにしてください。それぞれのAIの違う見方を楽しみたいので、意見や返事の仕方は各AIに任せます。</blockquote>
         <button type="button" class="text-action" id="copy-memory-prompt">依頼文をコピー</button></li>
-      <li><p>返ってきた候補を見直し、共有したいことを選びます。たとえば「私は散歩が好きです」のように、<a href="#/">新しいテーマ</a>で自分の言葉で話してみてください。会話から記録された項目はこの画面で確認・編集でき、次のテーマから使われます。</p></li></ol>
-    </details><div id="memory-list"></div></section>`;
+      <li><p>この画面の「メモを取り込む」に回答を貼り付けます。候補を確認し、共有したい項目だけを選んで登録します。</p></li></ol>
+    </details><details id="memory-import"></details>
+    <details class="memory-guide"><summary>会話からの自動記録について</summary>
+      <p>最初の投稿や個別返信を送るたびに、このMacで自分の発言を日本語の定型表現と照合します。「私は散歩が好きです」のような自己申告は1回で記録します。「植物について知りたい」のように話題を読み取れる表現があり、別々の2テーマで同じ話題が見つかると、関心の傾向として記録します。</p></details>
+    <div id="memory-list"></div></section>`;
   const prompt = page.querySelector('#memory-prompt');
   page.querySelector('#copy-memory-prompt').onclick = async () => {
     try {
@@ -376,16 +380,18 @@ function memoryView(memories) {
     }
   };
   const list = page.querySelector('#memory-list');
-  if (!memories.length) list.innerHTML = '<div class="empty-state">まだメモはありません。会話から、あなたが話したことや好みを少しずつ記録します。</div>';
-  for (const memory of memories) {
+  const empty = () => { list.innerHTML = '<div class="empty-state">まだメモはありません。</div>'; };
+  const shown = new Set();
+  function appendMemory(memory) {
+    shown.add(memory.id);
     const item = document.createElement('section');
     item.className = 'memory-item';
     function draw() {
       const sources = (memory.sources || []).filter(ref => themes.some(t => t.id === ref.themeId));
-      item.innerHTML = `<div class="memory-head"><small>${memory.kind === 'inferred' ? '会話からの推測' : '本人の発言'}</small>
+      item.innerHTML = `<div class="memory-head"><small>${memory.kind === 'inferred' ? '会話からの推測' : '本人の発言'}${memory.origin === 'imported' ? ' · 取り込み' : ''}</small>
         <button class="text-action" type="button" data-edit>編集</button></div>
-        <p>${esc(memory.text)}</p><details><summary>根拠になった発言</summary>${sources.length ? sources.map(s =>
-          `<a class="source" href="${route(s.themeId, s.participantId, s.messageId)}">${esc(s.text || '元の投稿を開く')} ↗</a>`).join('') : '元の発言はありません。'}</details>`;
+        <p>${esc(memory.text)}</p>${memory.origin === 'imported' ? '' : `<details><summary>根拠になった発言</summary>${sources.length ? sources.map(s =>
+          `<a class="source" href="${route(s.themeId, s.participantId, s.messageId)}">${esc(s.text || '元の投稿を開く')} ↗</a>`).join('') : '元の発言はありません。'}</details>`}`;
       item.querySelector('[data-edit]').onclick = edit;
     }
     function edit() {
@@ -399,7 +405,7 @@ function memoryView(memories) {
       item.querySelector('[data-delete]').onclick = async () => {
         if (!window.confirm('このメモを削除しますか？')) return;
         form.inert = true;
-        try { await api('memories/' + encodeURIComponent(memory.id), 'DELETE'); item.remove(); if (!list.children.length && list.isConnected) memoryView([]); }
+        try { await api('memories/' + encodeURIComponent(memory.id), 'DELETE'); shown.delete(memory.id); item.remove(); if (!list.children.length) empty(); }
         catch (err) { notify(err.message); form.inert = false; }
       };
       form.onsubmit = async event => {
@@ -413,6 +419,14 @@ function memoryView(memories) {
     }
     list.append(item); draw();
   }
+  if (!memories.length) empty();
+  memories.forEach(appendMemory);
+  bindMemoryImport(page.querySelector('#memory-import'), async () => {
+    const refreshed = await api('memories');
+    if (!list.isConnected) return;
+    if (refreshed.length) list.querySelector('.empty-state')?.remove();
+    refreshed.filter(memory => !shown.has(memory.id)).forEach(appendMemory);
+  }, notify);
 }
 
 async function navigate() {

@@ -59,3 +59,12 @@ test('learns a conversational self-description even when followed by an explanat
   say('ぼくってさ、口下手だし、そんなに多くの言葉を簡単には紡げない。');
   assert.equal(store.memories()[0].text, '自分は口下手。');
 });
+
+test('importing an already recorded item preserves its conversation origin and source', t => {
+  const { store, say } = fixture(t);
+  say('私は水彩画が好きです。');
+  const [automatic] = store.memories();
+  assert.equal(automatic.origin, 'conversation');
+  assert.equal(store.importMemories([{ kind: automatic.kind, text: automatic.text }]), 0);
+  assert.deepEqual(store.memories(), [automatic]);
+});

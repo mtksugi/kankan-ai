@@ -126,6 +126,42 @@ test('refuses cross-origin requests, invalid participants and oversized or missi
   assert.deepEqual(await app.api('themes'), []);
 });
 
+test('imports selected profile items atomically and shares them only with future themes', async t => {
+  const contexts = [];
+  const app = await listen({ dbPath: ':memory:', providers: [{
+    id: 'a', name: 'A', async *generate(ctx) { contexts.push(ctx.memory); yield '返事'; }
+  }] });
+  t.after(() => app.close());
+  const open = () => app.api('themes', { participants: ['a'], text: '空の観察' }, { status: 201 });
+  const first = await open();
+  const explicit = { kind: 'explicit', text: '散歩が趣味です。' };
+  const inferred = { kind: 'inferred', text: '見慣れた景色の変化を見つけるのを楽しむようだ。' };
+  await finished(app.api, first.id);
+  for (const items of [[], [explicit, { kind: 'other', text: '誤った区分' }], [explicit, { ...explicit, text: '   ' }]]) {
+    await app.api('memories', { items }, { status: 400 });
+  }
+  assert.deepEqual(await app.api('memories'), []);
+  const batch = { items: [explicit, inferred, explicit] };
+  const concurrent = await Promise.all([app.api('memories', batch), app.api('memories', batch)]);
+  assert.deepEqual(concurrent.map(r => r.added).sort(), [0, 2]);
+  assert.equal(contexts.length, 1);
+  const [firstItem, secondItem] = await app.api('memories');
+  assert.equal(firstItem.origin, 'imported');
+  assert.equal(secondItem.origin, 'imported');
+  assert.deepEqual(firstItem.sources, []);
+  const changed = '朝の散歩が趣味です。';
+  await app.api('memories/' + firstItem.id, { text: changed }, { method: 'PATCH' });
+  assert.deepEqual(await app.api('memories', batch), { added: 0 });
+  assert.deepEqual(await app.api('memories', { items: [{ ...explicit, text: changed }] }), { added: 0 });
+  await app.api('themes/' + first.id + '/threads/a/messages', { text: 'もう一度' }, { status: 201 });
+  await finished(app.api, first.id);
+  assert.deepEqual(contexts.at(-1), []);
+  await finished(app.api, (await open()).id);
+  assert.deepEqual(contexts.at(-1), [{ ...explicit, text: changed }, inferred]);
+  await app.api('memories/' + secondItem.id, undefined, { method: 'DELETE' });
+  assert.deepEqual(await app.api('memories', { items: [inferred] }), { added: 1 });
+});
+
 test('memory edits, tombstones and recovery after an interrupted run', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'kankan-store-'));
   t.after(() => rm(dir, { recursive: true, force: true }));

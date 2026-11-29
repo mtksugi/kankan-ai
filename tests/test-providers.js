@@ -10,7 +10,7 @@ const context = {
   root: {text:'topic',articles:[{url:'https://example.org',title:'title',text:'article'}],
     images:[{name:'../../wrong.png',type:'image/png',data:'aW1hZ2U='}]},
   history:[{role:'user',text:'answer me',quote:{text:'selected quote',messageId:'x'}}],
-  memory:[{text:'shared profile',sources:[{text:'other thread private text'}]}]
+  memory:[{text:'shared profile',sources:[{text:'other thread private text'}]}, {text:'Possible interest',kind:'inferred'}]
 };
 
 test('only public fields of the selected history and frozen profile enter provider input', async t => {
@@ -18,7 +18,9 @@ test('only public fields of the selected history and frozen profile enter provid
   t.after(() => rm(dir,{recursive:true,force:true}));
   const codex = await prepareRequest('chatgpt',context,dir);
   assert.match(codex.input,/selected quote/);
-  assert.match(codex.input,/shared profile/);
+  assert.deepEqual(JSON.parse(codex.input.split('\n').at(-1)).profile, [
+    { text: 'shared profile' }, { text: 'Possible interest', kind: 'inferred' }
+  ]);
   assert.doesNotMatch(codex.input,/other thread private text/);
   assert.equal(codex.env.OPENAI_API_KEY,undefined);
   assert.equal((await readFile(codex.args[codex.args.indexOf('--image')+1])).toString(),'image');

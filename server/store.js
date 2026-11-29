@@ -1,5 +1,5 @@
 import { quoteBlock, replyParts } from '../public/quotes.js';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -24,6 +24,15 @@ function string(value, max, label, optional = false) {
 function list(value, max, label) {
   requireValue(Array.isArray(value) && value.length <= max, label);
   return value;
+}
+
+const importedPrefix = 'import-';
+const maxMemoryChars = 10_000;
+
+function importedMemoryId(kind, text) {
+  // A stable id also makes a retried import safe after the user edits the entry.
+  const digest = createHash('sha256').update(text.normalize('NFC')).digest('hex');
+  return importedPrefix + kind + '-' + digest;
 }
 
 function readRoot({ text = '', articles = [], images = [] }) {
@@ -120,14 +129,39 @@ export class Store {
 
   memories() {
     return this.db.prepare('SELECT id,text,kind,sources FROM memories WHERE suppressed=0 ORDER BY rowid').all()
-      .map(row => ({ ...row, sources: JSON.parse(row.sources) }));
+      .map(row => ({ ...row, sources: JSON.parse(row.sources), origin: row.id.startsWith(importedPrefix) ? 'imported' : 'conversation' }));
+  }
+
+  importMemories(items) {
+    requireValue(Array.isArray(items) && items.length > 0, '登録する項目を選んでください。');
+    const selected = items.map(item => {
+      requireValue(item?.kind === 'explicit' || item?.kind === 'inferred', 'メモの区分を確認してください。');
+      const text = string(item.text, maxMemoryChars, 'メモは1項目1万文字以内で入力してください。').trim();
+      return { kind: item.kind, text };
+    });
+    requireValue(selected.reduce((sum, item) => sum + item.text.length, 0) <= maxTextChars, '登録するメモは合計10万文字以内にしてください。');
+
+    return this.transaction(() => {
+      const existing = this.db.prepare('SELECT kind,text FROM memories WHERE suppressed=0').all();
+      const known = new Set(existing.map(({ kind, text }) => importedMemoryId(kind, text)));
+      const save = this.db.prepare(`INSERT INTO memories(id,text,kind) VALUES(?,?,?)
+        ON CONFLICT(id) DO UPDATE SET text=excluded.text,suppressed=0 WHERE memories.suppressed=1`);
+      let added = 0;
+      for (const { kind, text } of selected) {
+        const id = importedMemoryId(kind, text);
+        if (known.has(id)) continue;
+        added += save.run(id, text, kind).changes;
+        known.add(id);
+      }
+      return added;
+    });
   }
 
   changeMemory(id, text) {
     const edit = text === null
       ? this.db.prepare('UPDATE memories SET suppressed=1 WHERE id=? AND suppressed=0').run(id)
       : this.db.prepare('UPDATE memories SET text=? WHERE id=? AND suppressed=0')
-        .run(string(text, 10_000, 'メモの内容を確認してください。').trim(), id);
+        .run(string(text, maxMemoryChars, 'メモの内容を確認してください。').trim(), id);
     requireValue(edit.changes, 'メモが見つかりません。', 404);
   }
 
