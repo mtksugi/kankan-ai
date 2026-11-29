@@ -392,8 +392,7 @@ async function navigate() {
   const wasSwitching = participantNav.contains(document.activeElement);
   participantNav.hidden = true;
   current = null;
-  document.body.classList.remove('show-nav');
-  document.querySelector('#nav-toggle').setAttribute('aria-expanded', 'false');
+  closeThemeList();
   try {
     screen = parseRoute();
     for (const link of document.querySelectorAll('.sidebar-tools a')) {
@@ -476,9 +475,39 @@ page.addEventListener('click', async event => {
   } catch (err) { notify(err.message); }
   finally { control.disabled = false; }
 });
-document.querySelector('#nav-toggle').onclick = event => {
-  event.currentTarget.setAttribute('aria-expanded', document.body.classList.toggle('show-nav') ? 'true' : 'false');
-};
+const sidebar = document.querySelector('#sidebar');
+const navToggle = document.querySelector('#nav-toggle');
+const narrowLayout = window.matchMedia('(max-width: 620px)');
+
+function closeThemeList() {
+  if (sidebar.matches(':popover-open')) sidebar.hidePopover();
+}
+
+function syncThemeListLayout() {
+  const focused = document.activeElement;
+  const inSidebar = sidebar.contains(focused);
+  if (narrowLayout.matches) {
+    sidebar.popover = 'auto';
+    if (inSidebar) navToggle.focus({ preventScroll: true });
+  } else {
+    sidebar.removeAttribute('popover');
+    if (inSidebar) focused.focus({ preventScroll: true });
+    else if (focused === navToggle) sidebar.querySelector('.new-theme').focus({ preventScroll: true });
+  }
+}
+syncThemeListLayout();
+narrowLayout.addEventListener('change', syncThemeListLayout);
+sidebar.addEventListener('toggle', event => {
+  if (event.target !== sidebar || !sidebar.matches(':popover-open')) return;
+  (history.querySelector('a[aria-current]') || history.querySelector('a') || sidebar.querySelector('.new-theme')).focus();
+});
+sidebar.addEventListener('click', event => {
+  const link = event.target.closest('a[href^="#/"]');
+  if (!link || !sidebar.matches(':popover-open') || event.defaultPrevented ||
+      event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  closeThemeList();
+  page.focus({ preventScroll: true });
+});
 async function start() {
   [providers, themes] = await Promise.all([api('providers'), api('themes')]);
   window.addEventListener('hashchange', navigate);
