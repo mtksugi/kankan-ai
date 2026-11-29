@@ -134,7 +134,7 @@ function createRow(id, refresh, notify) {
   items[1].onclick = async () => {
     menu.hidePopover();
     restore();
-    if (!window.confirm(`「${title()}」を削除しますか？ このテーマの投稿・添付・会話は復元できません。「僕について」のメモは残ります。`)) return;
+    if (!window.confirm(`「${title()}」を削除しますか？ このテーマの投稿・添付・会話は復元できません。「自分についてのメモ」は残ります。`)) return;
     try { await api(path, 'DELETE'); await refresh(); }
     catch (err) { notify(err.message); }
   };

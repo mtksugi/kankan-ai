@@ -348,9 +348,33 @@ document.addEventListener('keydown', event => {
 });
 
 function memoryView(memories) {
-  crumbs('僕について');
-  page.innerHTML = `<section class="memories"><a class="back" href="#/">← トップ</a><h1>僕についてのメモ</h1>
-    <p class="intro">新しいテーマを始めるとき、すべての参加者に共有します。</p><div id="memory-list"></div></section>`;
+  crumbs('自分についてのメモ');
+  page.innerHTML = `<section class="memories"><a class="back" href="#/">← トップ</a><h1>自分についてのメモ</h1>
+    <p class="intro">新しいテーマを始めるとき、そのテーマの参加者に共有します。</p>
+    <details class="memory-guide"><summary>メモの作り方</summary>
+      <ol><li><p>普段使っているAIに、次の依頼文を貼り付けます。ChatGPTなら、メモリを有効にした通常のチャットを使います。</p>
+        <blockquote id="memory-prompt">複数のAIと話すときに共有する「自分についてのメモ」を作りたいです。今参照できるメモリや過去の会話をもとに、初めて私と話すAIに知っておいてほしいことを、1項目1文の箇条書きにしてください。
+
+私の関心や好み、どんな返事から話が広がったかも拾ってください。「私が自分で話したこと」と「会話から推測できる傾向」に分け、推測には覚えている範囲で根拠となるやり取りを一言添えてください。
+
+私の背景や好みが伝わるメモにしてください。それぞれのAIの違う見方を楽しみたいので、意見や返事の仕方は各AIに任せます。</blockquote>
+        <button type="button" class="text-action" id="copy-memory-prompt">依頼文をコピー</button></li>
+      <li><p>返ってきた候補を見直し、共有したいことを選びます。たとえば「私は散歩が好きです」のように、<a href="#/">新しいテーマ</a>で自分の言葉で話してみてください。会話から記録された項目はこの画面で確認・編集でき、次のテーマから使われます。</p></li></ol>
+    </details><div id="memory-list"></div></section>`;
+  const prompt = page.querySelector('#memory-prompt');
+  page.querySelector('#copy-memory-prompt').onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(prompt.textContent);
+      notify('依頼文をコピーしました。');
+    } catch {
+      const range = document.createRange();
+      range.selectNodeContents(prompt);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      notify('選択した依頼文をコピーしてください。');
+    }
+  };
   const list = page.querySelector('#memory-list');
   if (!memories.length) list.innerHTML = '<div class="empty-state">まだメモはありません。会話から、あなたが話したことや好みを少しずつ記録します。</div>';
   for (const memory of memories) {

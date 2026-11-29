@@ -161,6 +161,11 @@ details summary { color: var(--mute); font-size: 13px; }
 .issue { padding: 10px 13px; border: 1px solid #d4ba98; background: #f7efe2; border-radius: 7px; }
 .intro { margin: 10px 0 23px; font-size: 14px; }
 .empty-state { padding: 21px; border: 1px dashed #c0c7b7; border-radius: 7px; font-size: 14px; }
+.memory-guide { margin-bottom: 17px; }
+.memory-guide summary { color: var(--accent); font-size: 14px; width: fit-content; }
+.memory-guide ol { max-width: 45em; margin: 12px 0; padding-inline-start: 1.6em; font-size: 14px; }
+.memory-guide li + li { margin-top: 12px; }
+.memory-guide blockquote { margin: 9px 0 4px; padding: 10px 14px; border-left: 2px solid var(--accent); background: var(--surface); white-space: pre-line; }
 .memory-item { padding: 17px 18px; margin-top: 11px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
 .memory-item > p { margin: 7px 0; }
 .memory-head { justify-content: space-between; }
