@@ -32,39 +32,105 @@ export function articleUrls(text) {
 function literal(text, offset, track) {
   return track ? '<span data-offset="' + offset + '">' + esc(text) + '</span>' : esc(text);
 }
-function inline(text, offset, track) {
+function inline(text, offset, track, inCell = false) {
+  const render = inCell ? tableLiteral : literal;
   const tokens = /`([^`\n]+)`|\[([^\]\n]+)\]\((https?:\/\/(?:[^\s()<>]|\([^\s()<>]*\))+)\)|https?:\/\/[^\s<>"「」『』。、）]+|\*\*([^*\n]+)\*\*/g;
   let html = '', at = 0;
   for (const match of text.matchAll(tokens)) {
-    html += literal(text.slice(at, match.index), offset + at, track);
+    html += render(text.slice(at, match.index), offset + at, track);
     const [token, code, label, href, strong] = match;
     const start = offset + match.index;
-    if (code) html += '<code>' + literal(code, start + 1, track) + '</code>';
-    else if (strong) html += '<strong>' + literal(strong, start + 2, track) + '</strong>';
+    if (code) html += '<code>' + render(code, start + 1, track) + '</code>';
+    else if (strong) html += '<strong>' + render(strong, start + 2, track) + '</strong>';
     else {
       const url = href || articleUrls(token)[0];
-      const dest = safeUrl(url);
-      if (!dest) html += literal(token, start, track);
+      const dest = safeUrl(inCell ? url?.replaceAll('\\|', '|') : url);
+      if (!dest) html += render(token, start, track);
       else {
         html += '<a target="_blank" rel="noopener noreferrer" href="' + esc(dest) + '">' +
-          literal(label || url, start + (href ? 1 : 0), track) + '</a>';
-        if (!href) html += literal(token.slice(url.length), start + url.length, track);
+          render(label || url, start + (href ? 1 : 0), track) + '</a>';
+        if (!href) html += render(token.slice(url.length), start + url.length, track);
       }
     }
     at = match.index + token.length;
   }
-  return html + literal(text.slice(at), offset + at, track);
+  return html + render(text.slice(at), offset + at, track);
+}
+
+// Escaped pipes remain selectable at their original offsets, including inside inline markup.
+function tableLiteral(text, offset, track) {
+  if (!text.includes('\\|')) return literal(text, offset, track);
+  let html = '', start = 0;
+  for (const match of text.matchAll(/\\\|/g)) {
+    html += literal(text.slice(start, match.index), offset + start, track);
+    start = match.index + 1;
+  }
+  return html + literal(text.slice(start), offset + start, track);
+}
+
+function tableCells(line, offset) {
+  const cells = [];
+  const trimmed = line.trim();
+  let start = line.indexOf(trimmed);
+  const end = start + trimmed.length;
+  const append = stop => {
+    const raw = line.slice(start, stop);
+    const text = raw.trim();
+    cells.push({ text, offset: offset + start + raw.indexOf(text) });
+  };
+  if (line[start] === '|') start++;
+  let escaped = false;
+  for (let i = start; i < end; i++) {
+    if (line[i] === '|' && !escaped) {
+      append(i);
+      start = i + 1;
+    }
+    escaped = line[i] === '\\' && !escaped;
+  }
+  if (start < end) append(end);
+  return cells;
+}
+
+function tableColumns(line, delimiter, offset) {
+  if ((!line.includes('|') && !delimiter.includes('|')) || !/^ {0,3}[:|-][\t :|-]*$/.test(delimiter)) return null;
+  const columns = tableCells(delimiter, 0);
+  if (!columns.length || !columns.every(c => /^:?-+:?$/.test(c.text))) return null;
+  const header = tableCells(line, offset);
+  if (header.length !== columns.length) return null;
+  // A literal escaped pipe in prose followed by a rule is not a table delimiter.
+  if (header.length === 1 && header[0].text === line.trim() && !delimiter.includes('|')) return null;
+  const alignments = columns.map(({ text }) => {
+    if (text.startsWith(':')) return text.endsWith(':') ? 'center' : 'left';
+    return text.endsWith(':') ? 'right' : '';
+  });
+  return { header, alignments };
+}
+
+function tableRow(cells, alignments, tag, track) {
+  const entries = cells.slice(0, alignments.length).map(({ text, offset }, index) => {
+    const align = alignments[index];
+    const attrs = (tag === 'th' ? ' scope="col"' : '') + (align ? ' class="align-' + align + '"' : '');
+    return '<' + tag + attrs + '>' + inline(text, offset, track, true) + '</' + tag + '>';
+  });
+  // Represent a run of missing values without multiplying the size of sparse tables.
+  const missing = alignments.length - entries.length;
+  if (missing) entries.push(missing === 1 ? '<td></td>' : '<td colspan="' + missing + '"></td>');
+  return '<tr>' + entries.join('') + '</tr>';
 }
 
 export function markdown(text = '', track = false, joinLines = false) {
   const html = [];
-  let codeStart = null, list = '';
+  let codeStart = null, list = '', table = null;
   const paragraph = [];
   const closeParagraph = () => {
     if (paragraph.length) html.push('<p>' + paragraph.join('<br>') + '</p>');
     paragraph.length = 0;
   };
   const closeList = () => { if (list) html.push('</' + list + '>'); list = ''; };
+  const closeTable = () => {
+    if (table) html.push('</tbody></table></div>');
+    table = null;
+  };
   const closeCode = end => {
     const body = text.slice(codeStart, end).replace(/\r?\n$/, '');
     // Split code lines to preserve source positions across CRLF conversion in HTML.
@@ -72,9 +138,11 @@ export function markdown(text = '', track = false, joinLines = false) {
     html.push('<pre><code>' + lines.map(m => literal(m[1], codeStart + m.index, track) + (m[2] ? '\n' : '')).join('') + '</code></pre>');
     codeStart = null;
   };
-  for (const match of text.matchAll(/([^\r\n]*)(\r\n|\r|\n|$)/g)) {
-    const line = match[1], offset = match.index;
+  const lines = [...text.matchAll(/([^\r\n]*)(\r\n|\r|\n|$)/g)];
+  for (let i = 0; i < lines.length; i++) {
+    const match = lines[i], line = match[1], offset = match.index;
     if (/^\s*```/.test(line)) {
+      closeTable();
       closeParagraph();
       closeList();
       if (codeStart === null) codeStart = offset + match[0].length;
@@ -82,7 +150,21 @@ export function markdown(text = '', track = false, joinLines = false) {
       continue;
     }
     if (codeStart !== null) continue;
+
+    const rule = /^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/.test(line);
     const item = line.match(/^(\s*(?:(\d+)\.|[-*])\s+)(.+)/);
+    const block = line.match(/^(#{1,6}\s+|>\s?)(.*)/);
+    if (table && !rule && !item && !block && line.trim()) {
+      html.push(tableRow(tableCells(line, offset), table, 'td', track));
+      continue;
+    }
+    closeTable();
+    if (rule) {
+      closeParagraph();
+      closeList();
+      html.push('<hr>');
+      continue;
+    }
     if (item) {
       closeParagraph();
       const type = item[2] ? 'ol' : 'ul';
@@ -91,16 +173,24 @@ export function markdown(text = '', track = false, joinLines = false) {
       continue;
     }
     closeList();
-    const block = line.match(/^(#{1,6}\s+|>\s?)(.*)/);
     if (block) {
       closeParagraph();
       const tag = block[1].startsWith('>') ? 'blockquote' : 'h3';
       html.push('<' + tag + '>' + inline(block[2], offset + block[1].length, track) + '</' + tag + '>');
     } else if (line.trim()) {
+      const columns = tableColumns(line, lines[i + 1]?.[1] ?? '', offset);
+      if (columns) {
+        closeParagraph();
+        table = columns.alignments;
+        html.push('<div class="markdown-table" tabindex="0" role="group" aria-label="表"><table><thead>', tableRow(columns.header, table, 'th', track), '</thead><tbody>');
+        i++;
+        continue;
+      }
       paragraph.push(inline(line, offset, track));
       if (!joinLines) closeParagraph();
     } else closeParagraph();
   }
+  closeTable();
   closeList();
   closeParagraph();
   if (codeStart !== null) closeCode(text.length);
