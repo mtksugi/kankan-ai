@@ -179,7 +179,17 @@ details summary { color: var(--mute); font-size: 13px; }
 .memory-choice-text { white-space: pre-line; overflow-wrap: anywhere; }
 .memory-choice-kind { display: none; font-size: 13px; margin: 6px 0 0 26px; }
 .memory-choice:has(input:checked) .memory-choice-kind { display: block; }
-.memory-import-actions { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+.memory-review-title [data-back] { margin-inline-start: .5em; }
+.memory-import-actions {
+  position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between;
+  flex-wrap: wrap; gap: 4px 12px; padding: 8px 0; border-bottom: 1px solid var(--line); background: var(--surface);
+}
+.memory-selection { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
+.memory-total { color: var(--mute); font-size: 13px; }
+.memory-import-actions [role=status] { flex-basis: 100%; }
+.memory-import-actions [role=status]:empty { display: none; }
+.memory-choice :is(input,select) { scroll-margin-top: 8rem; }
+@media (max-height: 420px) { .memory-import-actions { position: static; } }
 .memory-item { padding: 17px 18px; margin-top: 11px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
 .memory-item > p { margin: 7px 0; }
 .memory-head { justify-content: space-between; }

@@ -57,14 +57,21 @@ export function bindMemoryImport(details, onSaved, notify) {
     <form class="memory-paste"><label for="memory-import-text">普段使っているAIの回答</label>
       <textarea id="memory-import-text" rows="5" placeholder="見出しと箇条書きをまとめて貼り付け"></textarea>
       <button class="quiet">候補を確認</button><p role="status"></p></form>
-    <form id="memory-candidates" hidden><p tabindex="-1" class="memory-review-title">共有したい項目を選んでください。</p>
-      <div class="memory-groups"></div>
-      <div class="memory-import-actions"><button type="button" class="quiet" data-back>貼り付けに戻る</button>
-        <button id="save-memory-items" class="primary">選んだ0件を登録</button></div><p role="status"></p></form>`;
+    <form id="memory-candidates" hidden><p tabindex="-1" class="memory-review-title">共有したい項目を選んでください。 <button type="button" class="text-action" data-back>貼り付けに戻る</button></p>
+      <div class="memory-import-actions">
+        <div class="memory-selection"><span class="memory-total"></span>
+          <button type="button" class="text-action" data-all>すべて選択</button>
+          <button type="button" class="text-action" data-none>すべて解除</button></div>
+        <button id="save-memory-items" class="primary">選んだ0件を登録</button>
+        <p role="status"></p></div>
+      <div class="memory-groups"></div></form>`;
   const paste = details.querySelector('.memory-paste');
   const input = paste.querySelector('textarea');
   const preview = details.querySelector('#memory-candidates');
   const groups = preview.querySelector('.memory-groups');
+  const all = preview.querySelector('[data-all]');
+  const none = preview.querySelector('[data-none]');
+  const total = preview.querySelector('.memory-total');
   const save = preview.querySelector('.primary');
   const status = preview.querySelector('[role=status]');
   let lastSource = null;
@@ -72,15 +79,28 @@ export function bindMemoryImport(details, onSaved, notify) {
   function selection() {
     return [...groups.querySelectorAll('input:checked')].map(box => {
       const row = box.closest('.memory-choice');
-      return { text: row.querySelector('.memory-choice-text').textContent, kind: row.querySelector('select').value };
+      const kind = row.closest('fieldset').dataset.kind || row.querySelector('select').value;
+      return { text: row.querySelector('.memory-choice-text').textContent, kind };
     });
   }
   function update() {
     const selected = selection();
+    const count = groups.querySelectorAll('input').length;
+    const needsKind = selected.some(item => !item.kind);
+    total.textContent = `全${count}件`;
+    all.disabled = selected.length === count;
+    none.disabled = !selected.length;
     save.textContent = `選んだ${selected.length}件を登録`;
-    save.disabled = !selected.length || selected.some(item => !item.kind);
-    status.textContent = selected.some(item => !item.kind) ? '選んだ項目の分類を指定してください。' : '';
+    save.disabled = !selected.length || needsKind;
+    status.textContent = needsKind ? '分類が未確定の項目は、登録する分類を選んでください。' : '';
   }
+
+  function selectAll(checked) {
+    for (const box of groups.querySelectorAll('input')) box.checked = checked;
+    update();
+  }
+  all.onclick = () => selectAll(true);
+  none.onclick = () => selectAll(false);
 
   paste.onsubmit = event => {
     event.preventDefault();
@@ -94,10 +114,10 @@ export function bindMemoryImport(details, onSaved, notify) {
       groups.innerHTML = kinds.map(([kind, label]) => {
         const entries = items.filter(item => item.kind === kind);
         if (!entries.length) return '';
-        return `<fieldset><legend>${label}</legend>${entries.map(item => `<div class="memory-choice">
+        return `<fieldset data-kind="${kind}"><legend>${label}</legend>${entries.map(item => `<div class="memory-choice">
           <label><input type="checkbox"><span class="memory-choice-text">${esc(item.text)}</span></label>
-          <label class="memory-choice-kind">登録時の分類 <select>${kind ? '' : '<option value="">選んでください</option>'}
-          ${kinds.filter(([key]) => key).map(([key, name]) => `<option value="${key}"${kind === key ? ' selected' : ''}>${name}</option>`).join('')}</select></label></div>`).join('')}</fieldset>`;
+          ${kind ? '' : `<label class="memory-choice-kind">登録時の分類 <select><option value="">選んでください</option>
+          ${kinds.filter(([key]) => key).map(([key, name]) => `<option value="${key}">${name}</option>`).join('')}</select></label>`}</div>`).join('')}</fieldset>`;
       }).join('');
       lastSource = input.value;
     }
