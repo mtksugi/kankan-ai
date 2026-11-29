@@ -6,7 +6,7 @@ import { compose, homeDraft, submitWithShortcut } from './compose.js';
 import { sideChat } from './side-chat.js';
 import { showUsage } from './usage.js';
 import { answerModelLabel, showSettings } from './model-settings.js';
-import { bindThemeActions, themeActionsButton } from './theme-actions.js';
+import { themeHistory } from './theme-actions.js';
 
 const side = sideChat();
 const page = document.querySelector('#page');
@@ -34,16 +34,9 @@ function notify(text) {
   clearTimeout(noticeTimer);
   noticeTimer = setTimeout(() => { box.textContent = ''; }, 6500);
 }
+const renderHistory = themeHistory(history, refreshHistory, notify);
 function updateHistory() {
-  const focused = history.contains(document.activeElement) ? document.activeElement : null;
-  const optionId = focused?.dataset.themeOptions;
-  const href = focused?.getAttribute('href');
-  history.innerHTML = themes.map(t => `<div class="history-row"><a href="${route(t.id)}" ${screen?.id === t.id ? 'aria-current="page"' : ''}><span aria-hidden="true">◦</span>${esc(t.title)}</a>${themeActionsButton(t)}</div>`).join('') ||
-    '<p class="sidebar-empty">まだテーマはありません</p>';
-  if (optionId || href) {
-    const selector = optionId ? `[data-theme-options="${CSS.escape(optionId)}"]` : `a[href="${CSS.escape(href)}"]`;
-    (history.querySelector(selector) || history.querySelector('a') || document.querySelector('.new-theme')).focus({ preventScroll: true });
-  }
+  renderHistory(themes, screen?.id);
 }
 let historyVersion = 0;
 async function refreshHistory() {
@@ -55,8 +48,6 @@ async function refreshHistory() {
     if (remaining.has(theme.id)) continue;
     const prefix = route(theme.id) + '/';
     for (const key of replyDrafts.keys()) if (key.startsWith(prefix)) replyDrafts.delete(key);
-    const dialog = document.querySelector('#theme-actions');
-    if (dialog.open && dialog.dataset.themeId === theme.id) dialog.close();
     for (const source of page.querySelectorAll('.source')) {
       const href = source.getAttribute('href');
       if (href === route(theme.id) || href.startsWith(prefix)) {
@@ -79,7 +70,6 @@ async function refreshHistory() {
     if (heading) heading.textContent = active.title;
   }
 }
-bindThemeActions(history, id => themes.find(t => t.id === id), refreshHistory, notify);
 
 function addToHistory(theme) {
   historyVersion++;
