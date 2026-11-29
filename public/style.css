@@ -172,6 +172,8 @@ details summary { color: var(--mute); font-size: 13px; }
 #memory-import form { margin: 12px 0 0; }
 #memory-import [role=status]:not(:empty) { margin-top: 8px; font-size: 14px; }
 .memory-paste textarea { margin: 6px 0 10px; padding: 7px 10px; border: 1px solid #aeb8a7; border-radius: 5px; }
+.memory-paste #memory-import-hint { color: var(--mute); font-size: 13px; }
+.memory-author { display: block; width: fit-content; margin: 8px 0 12px; cursor: pointer; }
 .memory-groups fieldset { margin: 14px 0; padding: 0; min-width: 0; border: 0; }
 .memory-groups legend { margin-bottom: 5px; font-weight: 600; }
 .memory-choice { border-top: 1px solid var(--line); padding: 7px 0; }
