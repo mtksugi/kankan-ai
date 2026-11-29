@@ -10,7 +10,7 @@ KanKan AIでは、利用者が同じ問いへの異なる返事を読み、気�
 
 同じ役割の表示や操作は既存画面と共通の部品を使う。配色・文字・レイアウトの定義は[共通スタイル](../public/style.css)、発言や参加者の共通表示は[表示用モジュール](../public/view.js)を確認する。共通の部品を変えるときは、それを使う他の画面への影響も調べる。
 
-既存の設計で判断できないときは、問いに合う一次資料の現行版を確かめる。アクセシビリティの達成基準は[WCAG](https://www.w3.org/WAI/standards-guidelines/wcag/)、対話部品のキーボード操作や意味付けは[WAI-ARIA APG](https://www.w3.org/WAI/ARIA/apg/)、日本語の画面設計や部品の使い分けは[デジタル庁デザインシステム](https://design.digital.go.jp/dads/)が入口になる。具体的な資料を判断に使ったら、そのページ・参照日・このアプリで採用した理由を該当PRに残す。
+既存の設計で判断できないときは、問いに合う一次資料の現行版を確かめる。メニューの振る舞いやショートカットなど、Mac利用者が慣れている操作を設計する際は[Apple Human Interface Guidelines](https://developer.apple.com/design/human-interface-guidelines/)を参照し、ブラウザの標準操作と両立させる。Webアクセシビリティの達成基準は[WCAG](https://www.w3.org/WAI/standards-guidelines/wcag/)、対話部品のキーボード操作や意味付けは[WAI-ARIA APG](https://www.w3.org/WAI/ARIA/apg/)、日本語の画面設計や部品の使い分けは[デジタル庁デザインシステム](https://design.digital.go.jp/dads/)が入口になる。具体的な資料を判断に使ったら、そのページ・参照日・このアプリで採用した理由を該当PRに残す。
 
 ## 指針を育てる
 
