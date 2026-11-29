@@ -4,8 +4,8 @@ const sources = {
   chatgpt: { scope: 'Codex の契約枠', links: [['Codex の利用状況', 'https://chatgpt.com/codex/settings/usage']] },
   claude: { scope: 'Claude の契約枠', links: [['Claude の利用状況', 'https://claude.ai/settings/usage']] },
   agy: { scope: 'Antigravity のモデル別利用枠',
-    manual: 'ターミナルで agy を起動し、/usage を入力するとモデルグループごとの枠を確認できます。',
-    links: [['/usage の開き方', 'https://antigravity.google/docs/cli/commands/usage']] },
+    manual: 'CLIでは /usage でモデルグループごとの残量を確認できます。',
+    links: [['Antigravity を開く', 'https://antigravity.google.com/']] },
   grok: { scope: 'Cursor 経由の Grok 利用枠', manual: '契約のダッシュボードで、残りの枠とリセット日を確認できます。',
     links: [['Cursor プランの Spending', 'https://cursor.com/dashboard/spending'], ['X Subscription の Usage', 'https://grok.com/dashboard']] }
 };

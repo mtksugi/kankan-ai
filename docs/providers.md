@@ -25,7 +25,7 @@ node --input-type=module -e 'import {Cursor} from "@cursor/sdk"; await Cursor.au
 
 「利用枠」を開くと、ChatGPTはCodexの `account/rateLimits/read`、Claudeは組み込みの `/usage` で、それぞれの契約枠を照会します。残率は報告された使用率から計算します。枠の報告がない場合や照会に失敗した場合は、各カードの公式確認先を使えます。照会結果はローカルの画面にだけ表示します。[Codex App Server](https://learn.chatgpt.com/docs/app-server)・[Claude の使用状況レポート](https://code.claude.com/docs/en/agent-sdk/typescript#sdkusagereport)
 
-agyはターミナルで `agy` を起動して `/usage` を入力します。GrokはCursorの既存プランではSpending、X SubscriptionではUsageを開きます。[Antigravity の利用枠](https://antigravity.google/docs/cli/commands/usage)・[Cursor の利用状況](https://cursor.com/help/models-and-usage/usage-limits)
+agyのカードからは[Antigravityの公式Webアプリ](https://antigravity.google.com/)を開けます。CLIで残量を確認するときは `agy` を起動して `/usage` を入力します。GrokはCursorの既存プランではSpending、X SubscriptionではUsageを開きます。[Cursor の利用状況](https://cursor.com/help/models-and-usage/usage-limits)
 
 ## 動作を確認するとき
 
