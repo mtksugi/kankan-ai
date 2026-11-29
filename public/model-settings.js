@@ -5,20 +5,19 @@ export function answerModelLabel(model) {
   return '指定：' + (model.requested ?? '接続先の既定') + '　実モデル：' + (model.actual ?? '未報告');
 }
 
-function modelForm(setting, { id, label, modelLabel = setting.name + ' のモデル', model, changed, save, notify }) {
-  const form = document.createElement('form');
-  form.className = 'model-setting';
+function renderModelRow(row, setting, { id, label, modelLabel = setting.name + ' のモデル', model, changed, save, notify }) {
+  const form = row.closest('form');
   const fallback = setting.defaultModel ? '接続の既定（' + setting.defaultModel + '）' : '接続先の既定';
   const choices = [...new Set([...setting.suggestions, ...(model ? [model] : [])])];
-  form.innerHTML = `<label for="${id}">${label}</label>
+  row.innerHTML = `<label for="${id}">${label}</label>
     <div class="model-fields"><select id="${id}"><option value="">${esc(fallback)}</option>
     ${choices.map(choice => `<option value="${esc(choice)}">${esc(choice)}</option>`).join('')}
     <option value="@custom">モデルIDを入力…</option></select>
     <input aria-label="${esc(modelLabel)}ID" placeholder="モデルID" maxlength="128" autocomplete="off" spellcheck="false" hidden></div>
     <button class="quiet" type="submit" aria-label="${esc(modelLabel)}を保存">保存</button>`;
-  const select = form.querySelector('select');
-  const input = form.querySelector('input');
-  const button = form.querySelector('button');
+  const select = row.querySelector('select');
+  const input = row.querySelector('input');
+  const button = row.querySelector('button');
   const value = () => (select.value === '@custom' ? input.value.trim() : select.value) || null;
   function sync() {
     input.hidden = select.value !== '@custom';
@@ -42,15 +41,14 @@ function modelForm(setting, { id, label, modelLabel = setting.name + ' のモデ
     finally { form.inert = false; }
   };
   sync();
-  return form;
 }
 
 export function showSettings(page, settings, notify, side) {
   page.innerHTML = `<section class="settings"><a class="back" href="#/">← トップ</a><h1>設定</h1>
     <h2>参加者の既定モデル</h2><p class="intro">変更は次の回答から適用されます。モデルIDを直接入力することもできます。</p>
-    <div class="model-list"></div><h2>ちょっと聞く</h2><p class="intro">サイドチャットで使う相手とモデルを選べます。</p>
-    <div class="model-list" id="side-settings"><div class="model-setting"><label for="side-provider">相手</label><div class="model-fields"><select id="side-provider">
-    ${settings.map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('')}</select></div></div></div></section>`;
+    <div class="model-list"></div><h2 id="side-settings-title">ちょっと聞く</h2><p class="intro">サイドチャットの相手とモデルをまとめて保存します。</p>
+    <form class="model-list" id="side-settings" aria-labelledby="side-settings-title"><div class="model-setting"><label for="side-provider">相手</label><div class="model-fields"><select id="side-provider">
+    ${settings.map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('')}</select></div></div><div class="model-setting" id="side-model-row"></div></form></section>`;
   for (const setting of settings) {
     const save = async model => {
       const saved = await api('settings/models/' + encodeURIComponent(setting.id), 'PATCH', { model });
@@ -58,26 +56,25 @@ export function showSettings(page, settings, notify, side) {
       notify(setting.name + ' の既定モデルを保存しました。');
       return saved;
     };
-    page.querySelector('.model-list').append(modelForm(setting, { id: 'model-' + esc(setting.id), label: badge(setting) + esc(setting.name),
-      model: setting.model, changed: model => model !== setting.model, save, notify }));
+    const form = document.createElement('form');
+    form.className = 'model-setting';
+    page.querySelector('.model-list').append(form);
+    renderModelRow(form, setting, { id: 'model-' + esc(setting.id), label: badge(setting) + esc(setting.name),
+      model: setting.model, changed: model => model !== setting.model, save, notify });
   }
   const box = page.querySelector('#side-settings');
   const provider = box.querySelector('select');
   provider.value = side.providerId;
   function drawSide() {
     const setting = settings.find(s => s.id === provider.value);
-    box.querySelector('form')?.remove();
     if (!setting) return;
     const save = async model => {
-      provider.disabled = true;
-      try {
-        side = await api('settings/side', 'PATCH', { providerId: setting.id, model });
-        notify('ちょっと聞くの設定を保存しました。');
-        return side;
-      } finally { provider.disabled = false; }
+      side = await api('settings/side', 'PATCH', { providerId: setting.id, model });
+      notify('ちょっと聞くの設定を保存しました。');
+      return side;
     };
-    box.append(modelForm(setting, { id: 'side-model', label: 'モデル', modelLabel: 'ちょっと聞くのモデル', model: setting.id === side.providerId ? side.model : null,
-      changed: model => side.providerId !== setting.id || model !== side.model, save, notify }));
+    renderModelRow(box.querySelector('#side-model-row'), setting, { id: 'side-model', label: 'モデル', modelLabel: 'ちょっと聞くのモデル', model: setting.id === side.providerId ? side.model : null,
+      changed: model => side.providerId !== setting.id || model !== side.model, save, notify });
   }
   provider.onchange = drawSide;
   drawSide();
