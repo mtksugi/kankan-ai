@@ -1,5 +1,5 @@
 import { api, badge, esc, markdown, userMarkdown } from './view.js';
-import { submitWithShortcut } from './compose.js';
+import { bindSubmitShortcut } from './compose.js';
 import { maxTextChars } from './input-policy.js';
 
 async function readReply(themeId, body, signal, append) {
@@ -34,7 +34,7 @@ export function sideChat() {
   const log = dialog.querySelector('.side-log');
   const scroll = dialog.querySelector('.side-scroll');
   input.maxLength = maxTextChars;
-  form.addEventListener('keydown', submitWithShortcut);
+  bindSubmitShortcut(input, send);
   let session;
   function sync() {
     input.readOnly = !!session?.busy;
