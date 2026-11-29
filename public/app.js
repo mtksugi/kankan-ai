@@ -360,7 +360,7 @@ function memoryView(memories) {
 
 私の背景や好みが伝わるメモにしてください。それぞれのAIの違う見方を楽しみたいので、意見や返事の仕方は各AIに任せます。</blockquote>
         <button type="button" class="text-action" id="copy-memory-prompt">依頼文をコピー</button></li>
-      <li><p>この画面の「メモを取り込む」に回答を貼り付けます。候補を確認し、共有したい項目だけを選んで登録します。</p></li></ol>
+      <li><p>この画面の「メモを取り込む」に回答を貼り付け、共有したい候補を選んで登録します。自分で書くときは「自分で書いた文章として取り込む」にチェックし、1行に1項目ずつ入力できます。</p></li></ol>
     </details><details id="memory-import"></details>
     <details class="memory-guide"><summary>会話からの自動記録について</summary>
       <p>最初の投稿や個別返信を送るたびに、このMacで自分の発言を日本語の定型表現と照合します。「私は散歩が好きです」のような自己申告は1回で記録します。「植物について知りたい」のように話題を読み取れる表現があり、別々の2テーマで同じ話題が見つかると、関心の傾向として記録します。</p></details>
