@@ -6,7 +6,7 @@ import { compose, homeDraft, submitWithShortcut } from './compose.js';
 import { sideChat } from './side-chat.js';
 import { showUsage } from './usage.js';
 import { answerModelLabel, showSettings } from './model-settings.js';
-import { bindThemeActions, themeActionsButton } from './theme-actions.js';
+import { themeHistory } from './theme-actions.js';
 
 const side = sideChat();
 const page = document.querySelector('#page');
@@ -34,16 +34,9 @@ function notify(text) {
   clearTimeout(noticeTimer);
   noticeTimer = setTimeout(() => { box.textContent = ''; }, 6500);
 }
+const renderHistory = themeHistory(history, refreshHistory, notify);
 function updateHistory() {
-  const focused = history.contains(document.activeElement) ? document.activeElement : null;
-  const optionId = focused?.dataset.themeOptions;
-  const href = focused?.getAttribute('href');
-  history.innerHTML = themes.map(t => `<div class="history-row"><a href="${route(t.id)}" ${screen?.id === t.id ? 'aria-current="page"' : ''}><span aria-hidden="true">◦</span>${esc(t.title)}</a>${themeActionsButton(t)}</div>`).join('') ||
-    '<p class="sidebar-empty">まだテーマはありません</p>';
-  if (optionId || href) {
-    const selector = optionId ? `[data-theme-options="${CSS.escape(optionId)}"]` : `a[href="${CSS.escape(href)}"]`;
-    (history.querySelector(selector) || history.querySelector('a') || document.querySelector('.new-theme')).focus({ preventScroll: true });
-  }
+  renderHistory(themes, screen?.id);
 }
 let historyVersion = 0;
 async function refreshHistory() {
@@ -55,8 +48,6 @@ async function refreshHistory() {
     if (remaining.has(theme.id)) continue;
     const prefix = route(theme.id) + '/';
     for (const key of replyDrafts.keys()) if (key.startsWith(prefix)) replyDrafts.delete(key);
-    const dialog = document.querySelector('#theme-actions');
-    if (dialog.open && dialog.dataset.themeId === theme.id) dialog.close();
     for (const source of page.querySelectorAll('.source')) {
       const href = source.getAttribute('href');
       if (href === route(theme.id) || href.startsWith(prefix)) {
@@ -79,7 +70,6 @@ async function refreshHistory() {
     if (heading) heading.textContent = active.title;
   }
 }
-bindThemeActions(history, id => themes.find(t => t.id === id), refreshHistory, notify);
 
 function addToHistory(theme) {
   historyVersion++;
@@ -159,6 +149,19 @@ function updateCards(theme) {
   if (stateChanges.length) document.querySelector('#card-status').textContent = stateChanges.join('。');
 }
 
+function revealCurrentParticipant() {
+  if (participantNav.hidden) return;
+  const active = participantNav.querySelector('[aria-current]');
+  if (!active) return;
+  const bounds = participantNav.getBoundingClientRect();
+  const link = active.getBoundingClientRect();
+  const gutter = parseFloat(getComputedStyle(participantNav).paddingInlineStart);
+  // Move the horizontal strip only; scrolling the link into view can also move the conversation.
+  if (link.left < bounds.left + gutter) participantNav.scrollLeft += link.left - bounds.left - gutter;
+  else if (link.right > bounds.right - gutter) participantNav.scrollLeft += link.right - bounds.right + gutter;
+}
+new ResizeObserver(revealCurrentParticipant).observe(participantNav);
+
 function updateParticipantNav(theme, activeId) {
   const links = theme.threads.map(({ participantId }) => {
     const p = provider(participantId);
@@ -167,8 +170,12 @@ function updateParticipantNav(theme, activeId) {
   if (participantNav._links !== links) {
     participantNav.innerHTML = links;
     participantNav._links = links;
+  } else if (!participantNav.hidden) {
+    // A streamed message leaves the participant list and its manual scroll position intact.
+    return;
   }
   participantNav.hidden = false;
+  revealCurrentParticipant();
 }
 
 function quoteDisplay(sourceId, raw) {
