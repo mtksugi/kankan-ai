@@ -195,7 +195,7 @@ details summary { color: var(--mute); font-size: 13px; }
 .theme-menu button:hover, .theme-menu button:focus-visible { background: var(--soft); }
 .theme-menu button:focus-visible { outline-offset: -2px; }
 .theme-menu [data-remove] { color: #874d3a; }
-#history .history-row:has(.theme-rename) > :is(a, .theme-options) { display: none; }
+#history .history-row[data-editing] > :is(a, .theme-options) { display: none; }
 .theme-rename { width: 100%; padding: 5px; }
 .theme-rename input { width: 100%; padding: 6px 8px; border: 1px solid #aeb8a7; border-radius: 5px; background: var(--surface); font-size: 14px; }
 .theme-rename input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
