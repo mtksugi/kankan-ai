@@ -190,13 +190,18 @@ details summary { color: var(--mute); font-size: 13px; }
 .history-row a { flex: 1; min-width: 0; }
 .theme-options { flex: none; width: 30px; height: 32px; border-radius: 5px; font-size: 18px; color: var(--mute); }
 .theme-options:hover { background: var(--soft); color: var(--ink); }
-#theme-actions { width: min(420px, 90vw); padding: 24px; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
-#theme-actions::backdrop { background: #1e241e4a; }
-#theme-actions label { display: block; margin: 18px 0 5px; font-size: 13px; font-weight: 600; }
-#theme-actions input { width: 100%; padding: 9px 10px; border: 1px solid #aeb8a7; border-radius: 5px; background: #fff; }
-.theme-actions-footer { display: flex; gap: 8px; justify-content: flex-end; margin-top: 20px; }
-
-.theme-actions-footer .danger { margin-right: auto; color: #874d3a; }
+.theme-menu { position: fixed; inset: auto; margin: 0; min-width: 138px; padding: 4px; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 7px; box-shadow: 0 4px 14px #26302226; }
+.theme-menu button { display: block; width: 100%; text-align: left; padding: 7px 12px; border-radius: 4px; font-size: 14px; }
+.theme-menu button:hover, .theme-menu button:focus-visible { background: var(--soft); }
+.theme-menu button:focus-visible { outline-offset: -2px; }
+.theme-menu [data-remove] { color: #874d3a; }
+#history .history-row:has(.theme-rename) > :is(a, .theme-options) { display: none; }
+.theme-rename { width: 100%; padding: 5px; }
+.theme-rename input { width: 100%; padding: 6px 8px; border: 1px solid #aeb8a7; border-radius: 5px; background: var(--surface); font-size: 14px; }
+.theme-rename input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.theme-rename [role="alert"] { font-size: 12px; color: #874d3a; }
+.theme-rename > div { display: flex; justify-content: flex-end; gap: 6px; margin-top: 6px; }
+.theme-rename .primary { min-height: 30px; padding: 3px 12px; font-size: 13px; }
 
 .settings h2 { margin-top: 27px; }
 .settings .intro { margin-top: 5px; }
