@@ -159,6 +159,19 @@ function updateCards(theme) {
   if (stateChanges.length) document.querySelector('#card-status').textContent = stateChanges.join('。');
 }
 
+function revealCurrentParticipant() {
+  if (participantNav.hidden) return;
+  const active = participantNav.querySelector('[aria-current]');
+  if (!active) return;
+  const bounds = participantNav.getBoundingClientRect();
+  const link = active.getBoundingClientRect();
+  const gutter = parseFloat(getComputedStyle(participantNav).paddingInlineStart);
+  // Move the horizontal strip only; scrolling the link into view can also move the conversation.
+  if (link.left < bounds.left + gutter) participantNav.scrollLeft += link.left - bounds.left - gutter;
+  else if (link.right > bounds.right - gutter) participantNav.scrollLeft += link.right - bounds.right + gutter;
+}
+new ResizeObserver(revealCurrentParticipant).observe(participantNav);
+
 function updateParticipantNav(theme, activeId) {
   const links = theme.threads.map(({ participantId }) => {
     const p = provider(participantId);
@@ -167,8 +180,12 @@ function updateParticipantNav(theme, activeId) {
   if (participantNav._links !== links) {
     participantNav.innerHTML = links;
     participantNav._links = links;
+  } else if (!participantNav.hidden) {
+    // A streamed message leaves the participant list and its manual scroll position intact.
+    return;
   }
   participantNav.hidden = false;
+  revealCurrentParticipant();
 }
 
 function quoteDisplay(sourceId, raw) {
