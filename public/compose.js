@@ -46,7 +46,9 @@ export function compose(page, providers, draft, onCreated, notify) {
       <div class="assets"></div>
       <fieldset class="participant-field"><legend>誰に聞く？</legend><div class="chips">${providers.map(p =>
         `<label class="chip"><input type="checkbox" value="${esc(p.id)}"${draft.participants.has(p.id) ? ' checked' : ''}>${badge(p)}<span>${esc(p.name)}</span><span class="tick" aria-hidden="true">✓</span></label>`
-      ).join('')}</div></fieldset>
+      ).join('')}</div>
+        <p class="input-hint">テーマ名を付けるため、最初の投稿と添付は<a href="#/settings">「ちょっと聞く」のモデル</a>にも送ります。</p>
+      </fieldset>
       <div class="submit-line"><button class="primary">テーマを送る <span aria-hidden="true">↗</span></button></div>
     </form></section>`;
   const form = page.querySelector('form');

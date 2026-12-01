@@ -18,7 +18,14 @@ const maxDurationMs = 5 * 60_000;
 
 // Only the selected thread's public conversation fields enter the prompt.
 // In particular, memory provenance may refer to other conversations.
-function promptFor({root, memory, history}) {
+function promptFor({root, memory, history, purpose}) {
+  if (purpose === 'theme-title') {
+    return [
+      '次の投稿・記事・添付画像の話題を、あとで一覧から見つけやすい日本語のテーマ名にしてください。',
+      '具体的な対象や論点を残し、目安は10〜25文字。質問への回答や検索はせず、引用符や説明を付けずにテーマ名だけを1行で返してください。',
+      JSON.stringify({ opening: root.text, articles: root.articles }),
+    ].join('\n');
+  }
   const conversation = {
     profile: memory.map(({ text, kind }) => ({ text, kind })),
     opening: root.text,
