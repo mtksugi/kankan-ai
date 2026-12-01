@@ -2,42 +2,47 @@ import { constants } from 'node:fs';
 import { copyFile, mkdir, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
-import { replyParts } from '../../public/quotes.js';
 
-// Explicit delimiters also work mid-sentence, e.g. 「/my files」を見て。
-const mentions = /"(~?\/[^"\n]+)"|'(~?\/[^'\n]+)'|`(~?\/[^`\n]+)`|「(~?\/[^」\n]+)」|『(~?\/[^』\n]+)』|(?:^|[\s(（：])(~?\/[^\s"'`「」『』（）()<>、。！？]+)/gu;
+// A bare path consumes the rest of its line. Cutting it at a space or parenthesis
+// could grant a different, shorter directory when the intended filename is missing.
+const mentions = /"(~?\/[^"\n]+)"|'(~?\/[^'\n]+)'|`(~?\/[^`\n]+)`|「(~?\/[^」\n]+)」|『(~?\/[^』\n]+)』|(?:^|[\s(（：])(?<bare>~?\/[^\r\n]+)/gmu;
 
 async function resolveMention(name) {
   const path = name.startsWith('~/') ? join(homedir(), name.slice(2)) : name;
   try {
     const canonical = await realpath(path);
     const info = await stat(canonical);
-    if (info.isFile() || info.isDirectory()) return { name, path: canonical, directory: info.isDirectory() };
+    if (canonical !== '/' && (info.isFile() || info.isDirectory())) return { name, path: canonical, directory: info.isDirectory() };
   } catch (error) {
-    if (!['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'ENAMETOOLONG', 'ELOOP'].includes(error.code)) throw error;
+    if (!['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'ENAMETOOLONG', 'ELOOP', 'ERR_INVALID_ARG_VALUE'].includes(error.code)) throw error;
   }
 }
 
-export async function localPaths({ root, history, purpose }) {
-  if (purpose && purpose !== 'side-chat') return [];
-  const texts = history.filter(message => message.role === 'user')
-    .flatMap(message => replyParts(message.text, message.quotes ?? []).filter(part => !part.quote).map(part => part.text));
-  if (purpose !== 'side-chat') texts.unshift(root.text);
+export async function captureLocalFiles(text) {
   const found = new Map();
-  for (const text of texts) {
-    for (const match of text.matchAll(mentions)) {
-      const name = match.slice(1).find(Boolean);
-      if (name.startsWith('//') || name === '/' || found.has(name)) continue;
-      let location = await resolveMention(name);
-      if (!location && match[6]) {
-        // Prefer the full filename before trying a common Japanese request suffix.
-        const bare = name.replace(/(?:を(?:読ん|開い|見|調べ|検索し)|について(?:調べ|教え))[^/]*$/u, '');
-        if (bare !== name && bare !== '/') location = await resolveMention(bare);
-      }
-      if (location) found.set(location.name, location);
+  for (const match of text.matchAll(mentions)) {
+    const name = match.groups.bare?.trimEnd() ?? match.slice(1).find(Boolean);
+    if (name.startsWith('//') || name === '/' || found.has(name)) continue;
+    let location = await resolveMention(name);
+    if (!location && match.groups.bare) {
+      // Prefer the full filename before trying a common Japanese request suffix.
+      const bare = name.replace(/\s*(?:を(?:読んで|開いて|見て|調べて|検索して)|について(?:調べて|教えて))(?:ください)?[。！？!?]?$/u, '');
+      if (bare !== name && bare !== '/') location = await resolveMention(bare);
     }
+    if (location) found.set(location.name, location);
   }
   return [...found.values()];
+}
+
+// Paths and their types were captured when the user submitted the message.
+// Ignore moved, replaced or missing targets until the user grants them again.
+export async function availableLocalFiles(grants = []) {
+  const available = [];
+  for (const grant of grants) {
+    const current = await resolveMention(grant.path);
+    if (current?.path === grant.path && current.directory === grant.directory) available.push(grant);
+  }
+  return available;
 }
 
 // A directory grant for a single file would also expose its siblings.

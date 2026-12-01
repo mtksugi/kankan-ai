@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { articleText, articleUrl, fetchArticle, isPublicAddress } from '../server/articles.js';
 import { createApp } from '../server/http.js';
+import { availableLocalFiles } from '../server/providers/local-paths.js';
 import { Store } from '../server/store.js';
 
 async function listen(options) {
@@ -35,6 +36,40 @@ async function finished(api, id) {
   }
   assert.fail('generation timed out');
 }
+
+test('theme and per-participant file grants persist with the submitted scope', async t => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'kankan-grants-')));
+  const shared = join(dir, 'shared'), later = join(dir, 'later'), quoted = join(dir, 'quoted');
+  await writeFile(shared, 'first');
+  await writeFile(quoted, 'quotation');
+  const calls = new Map();
+  const providers = ['a','b'].map(id => ({id, name:id, async *generate(context) {
+    calls.set(id, (await availableLocalFiles(context.localFiles)).map(file => file.path));
+    yield quoted;
+  }}));
+  const options = {providers, dbPath:join(dir,'app.db')};
+  let app = await listen(options);
+  t.after(async () => { await app.close(); await rm(dir,{recursive:true,force:true}); });
+  const {id} = await app.api('themes', {text:[shared,later].join('\n'), participants:['a']}, {status:201});
+  const path = 'themes/' + id;
+  const theme = await finished(app.api,id);
+  assert.deepEqual(calls.get('a'), [shared]);
+  await app.close();
+  app = await listen(options);
+  await rm(shared); await mkdir(shared);
+  await writeFile(later, 'added after the first message');
+  await app.api(path + '/threads', {participantId:'b'}, {status:201});
+  await finished(app.api,id);
+  assert.deepEqual(calls.get('b'), []);
+  const source = theme.threads[0].messages[0];
+  await app.api(path + '/threads/a/messages', {text:'> ' + quoted + '\n' + later,
+    quotes:[{start:0,messageId:source.id,text:quoted}]}, {status:201});
+  await finished(app.api,id);
+  assert.deepEqual(calls.get('a'), [later]);
+  await app.api(path + '/threads/b/messages', {text:'続き'}, {status:201});
+  await finished(app.api,id);
+  assert.deepEqual(calls.get('b'), []);
+});
 
 test('article URLs allow only public web addresses and their vetted DNS destinations', async () => {
   for (const address of ['127.0.0.1', '10.0.0.5', '169.254.169.254', '100.127.0.1', '198.18.0.1', '::1', '::ffff:8.8.8.8', 'fd00::2', '2002::1', '2001:db8::2']) {

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { imageExtensions, inputErrors } from '../public/input-policy.js';
-import { localPaths, claudePaths } from './providers/local-paths.js';
+import { availableLocalFiles, claudePaths } from './providers/local-paths.js';
 import { cliEnvironment, providerError, runEvents } from './providers/process.js';
 
 const names = {chatgpt:'ChatGPT', claude:'Claude', agy:'agy', grok:'Grok'};
@@ -54,7 +54,7 @@ async function saveImages(images, cwd) {
 
 export async function prepareRequest(id, context, cwd) {
   const {images} = context.root;
-  const roots = await localPaths(context);
+  const roots = context.purpose === 'theme-title' ? [] : await availableLocalFiles(context.localFiles);
   const files = id === 'claude' ? await claudePaths(roots, cwd) : roots;
   let prompt = promptFor(context);
   if (files.length) {
@@ -101,6 +101,7 @@ export async function prepareRequest(id, context, cwd) {
     } else deny.push('mcp(*)');
     const settings = {
       modelProvider: '',
+      ...(roots.length && {toolPermission:'request-review'}),
       allowNonWorkspaceAccess: false,
       permissions: {deny, allow}
     };

@@ -4,7 +4,8 @@ import { createUsageReader } from './usage.js';
 import { fetchArticle } from './articles.js';
 import { sideContext, streamSideReply } from './side-chat.js';
 import { maxTitleChars } from '../public/input-policy.js';
-import { requireValue, Store } from './store.js';
+import { captureLocalFiles } from './providers/local-paths.js';
+import { readRoot, requireValue, Store } from './store.js';
 
 const publicDir = new URL('../public/', import.meta.url);
 const staticTypes = { html: 'text/html', js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml', png: 'image/png', ico: 'image/x-icon', woff2: 'font/woff2' };
@@ -220,6 +221,8 @@ export function createApp({ dbPath, providers, learn = () => {}, usage = createU
       store.themeRow(themeId, 'id');
       const provider = participant(body.providerId);
       const context = sideContext(body);
+      context.localFiles = await captureLocalFiles(context.history.at(-1).text);
+      store.themeRow(themeId, 'id');
       const key = Symbol();
       const controller = new AbortController();
       const done = streamSideReply(res, provider, context, controller);
@@ -258,9 +261,12 @@ export function createApp({ dbPath, providers, learn = () => {}, usage = createU
       requireValue(Array.isArray(body.participants) && body.participants.length && body.participants.length <= byId.size, '参加者を選んでください。');
       const ids = [...new Set(body.participants)];
       ids.forEach(participant);
+      const root = readRoot(body);
+      const files = await captureLocalFiles(root.text);
       const tasks = [];
       const themeId = store.transaction(() => {
-        const { themeId, text } = store.createTheme(body);
+        const { themeId, text } = store.createTheme(body, root);
+        store.rememberFiles(themeId, '', files);
         for (const id of ids) tasks.push([themeId, id, store.addThread(themeId, id)]);
         remember(themeId, null, null, text);
         return themeId;
@@ -277,10 +283,13 @@ export function createApp({ dbPath, providers, learn = () => {}, usage = createU
       const [, themeId, pathId, action] = thread;
       const id = pathId || body.participantId;
       participant(id);
+      const prepared = action === 'messages' ? store.prepareReply(themeId, id, body) : null;
+      const files = prepared ? await captureLocalFiles(prepared.authoredText) : [];
       const answerId = store.transaction(() => {
         if (!action) return store.addThread(themeId, id);
         if (action === 'retry') return store.retry(themeId, id);
-        const reply = store.reply(themeId, id, body);
+        const reply = store.reply(themeId, id, body, prepared);
+        store.rememberFiles(themeId, id, files);
         remember(themeId, id, reply.userId, reply.text);
         return reply.answerId;
       });
