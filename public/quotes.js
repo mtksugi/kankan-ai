@@ -3,6 +3,12 @@ export function quoteBlock(excerpt) {
   return excerpt.replace(/\r\n?/g, '\n').split('\n').map(line => '> ' + line).join('\n');
 }
 
+export function messageBodyText(message) {
+  // Older replies stored the quoted passage separately from the typed text.
+  if (message.quote) return [quoteBlock(message.quote.text), message.text].filter(Boolean).join('\n\n');
+  return message.text;
+}
+
 export function appendQuote(draft, selected) {
   const separator = draft.text && !draft.text.endsWith('\n') ? '\n\n' : '';
   const start = draft.text.length + separator.length;
