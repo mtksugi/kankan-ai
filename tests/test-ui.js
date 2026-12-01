@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { appendQuote, quotesAfterEdit, replyParts } from '../public/quotes.js';
+import { appendQuote, messageBodyText, quotesAfterEdit, replyParts } from '../public/quotes.js';
 import { articleUrls, imageUrl, markdown, replyPreview, safeUrl, selectedSource } from '../public/view.js';
 
 test('article inputs accept Japanese prose, deduplicate URLs, and retain balanced parentheses', () => {
@@ -51,4 +51,13 @@ test('multiple quotes append after existing prose and keep their source offsets 
   assert.deepEqual(parts.map(p => p.quote?.messageId || p.text.trim()), ['追加の一行。\nまず一言。', 'a1', 'ここに賛成。', 'a2', 'もう少し聞きたい。']);
   const editedQuote = draft.text.replace('first line', 'edited');
   assert.deepEqual(quotesAfterEdit(draft.text, editedQuote, draft.quotes).map(q => q.messageId), ['a2']);
+});
+
+test('copying a message preserves original paragraphs and includes a separately stored legacy quote once', () => {
+  const text = 'まず一段落。\n\n次の段落です。\n続きです。';
+  assert.equal(messageBodyText({ text }), text);
+  const quote = { messageId: 'a', text: '一行目\n二行目' };
+  const reply = appendQuote({ text, quotes: [] }, quote);
+  assert.equal(messageBodyText(reply), reply.text);
+  assert.equal(messageBodyText({ text, quote }), '> 一行目\n> 二行目\n\n' + text);
 });

@@ -1,4 +1,4 @@
-import { appendQuote, quotesAfterEdit, replyParts } from './quotes.js';
+import { appendQuote, messageBodyText, quotesAfterEdit, replyParts } from './quotes.js';
 import { api, badge, esc, imageUrl, link, markdown, replyPreview, route, selectedSource, userMarkdown } from './view.js';
 import { maxTextChars } from './input-policy.js';
 import { bindSubmitShortcut, compose, homeDraft } from './compose.js';
@@ -34,6 +34,16 @@ function notify(text) {
   clearTimeout(noticeTimer);
   noticeTimer = setTimeout(() => { box.textContent = ''; }, 6500);
 }
+async function copyText(text, successMessage, onFailure) {
+  try {
+    await navigator.clipboard.writeText(text);
+    notify(successMessage);
+  } catch {
+    if (onFailure) onFailure();
+    else notify('コピーできませんでした。ブラウザのクリップボード権限を確認してください。');
+  }
+}
+
 const renderHistory = themeHistory(history, refreshHistory, notify);
 function updateHistory() {
   renderHistory(themes, screen?.id);
@@ -93,6 +103,7 @@ function materials(root) {
   const articles = root.articles || [];
   const images = root.images || [];
   const body = `<div class="root-text prose">${userMarkdown(root.text)}</div>` +
+    (root.text ? '<button type="button" class="text-action copy-root" data-copy-root>最初の質問をコピー</button>' : '') +
     articles.map(a => `<div class="article"><div class="asset-title">${link(a.title || a.url, a.url)}</div>
       <details><summary>共有した本文</summary><p>${esc(a.text)}</p></details></div>`).join('') +
     (images.length ? '<div class="root-images">' + images.map(i =>
@@ -281,10 +292,13 @@ function updateThread(theme, pid) {
       node.className = 'message ' + (message.role === 'user' ? 'from-user' : 'from-ai');
       node.dataset.message = message.id;
       node.tabIndex = -1;
-      node.innerHTML = `<div class="byline">${message.role === 'user' ? 'あなた' : badge(provider(pid)) + esc(provider(pid).name) + '<small class="answer-model"></small>'}</div>
+      const copyLabel = message.role === 'user' ? '自分の返信をコピー' : provider(pid).name + 'の回答をコピー';
+      node.innerHTML = `<div class="byline">${message.role === 'user' ? 'あなた' : badge(provider(pid)) + esc(provider(pid).name) + '<small class="answer-model"></small>'}
+          <button type="button" class="text-action copy-message" aria-label="${esc(copyLabel)}">コピー</button></div>
         <div class="prose"></div>`;
       container.append(node);
     }
+    node.querySelector('.copy-message').disabled = !(message.text || message.quote?.text);
     if (message.role === 'assistant') {
       const label = answerModelLabel(message.model);
       const metadata = node.querySelector('.answer-model');
@@ -368,19 +382,15 @@ function memoryView(memories) {
       <p>最初の投稿や個別返信を送るたびに、このMacで自分の発言を日本語の定型表現と照合します。「私は散歩が好きです」のような自己申告は1回で記録します。「植物について知りたい」のように話題を読み取れる表現があり、別々の2テーマで同じ話題が見つかると、関心の傾向として記録します。</p></details>
     <div id="memory-list"></div></section>`;
   const prompt = page.querySelector('#memory-prompt');
-  page.querySelector('#copy-memory-prompt').onclick = async () => {
-    try {
-      await navigator.clipboard.writeText(prompt.textContent);
-      notify('依頼文をコピーしました。');
-    } catch {
-      const range = document.createRange();
-      range.selectNodeContents(prompt);
-      const selection = window.getSelection();
-      selection.removeAllRanges();
-      selection.addRange(range);
-      notify('選択した依頼文をコピーしてください。');
-    }
-  };
+  page.querySelector('#copy-memory-prompt').onclick = () => copyText(prompt.textContent, '依頼文をコピーしました。', () => {
+    if (!prompt.isConnected) return;
+    const range = document.createRange();
+    range.selectNodeContents(prompt);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    notify('選択した依頼文をコピーしてください。');
+  });
   const list = page.querySelector('#memory-list');
   const empty = () => { list.innerHTML = '<div class="empty-state">まだメモはありません。</div>'; };
   const shown = new Set();
@@ -510,6 +520,17 @@ async function requestUpdate(themeId) {
 }
 
 page.addEventListener('click', async event => {
+  if (event.target.closest('[data-copy-root]')) {
+    await copyText(current.root.text, '最初の質問をコピーしました。');
+    return;
+  }
+  if (event.target.closest('.copy-message')) {
+    const id = event.target.closest('[data-message]').dataset.message;
+    const thread = current.threads.find(t => t.participantId === screen.pid);
+    const message = thread.messages.find(m => m.id === id);
+    if (message) await copyText(messageBodyText(message), '発言をコピーしました。');
+    return;
+  }
   const source = event.target.closest('[data-source]');
   if (source && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
     const target = document.getElementById('message-' + source.dataset.source);
