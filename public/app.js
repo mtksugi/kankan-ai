@@ -1,5 +1,6 @@
 import { appendQuote, messageBodyText, quotesAfterEdit, replyParts } from './quotes.js';
 import { api, badge, esc, imageUrl, link, markdown, replyPreview, route, selectedSource, userMarkdown } from './view.js';
+import { conversationText } from './conversation-copy.js';
 import { maxTextChars } from './input-policy.js';
 import { bindSubmitShortcut, compose, homeDraft } from './compose.js';
 
@@ -213,7 +214,9 @@ function showThread(theme, pid) {
   if (!t) throw new Error('このテーマにその参加者はいません。');
   const p = provider(pid);
   crumbs(p.name, route(theme.id));
-  page.innerHTML = `<section class="conversation"><a class="back" href="${route(theme.id)}">← みんなの返事</a>
+  page.innerHTML = `<section class="conversation"><div class="section-head">
+    <a class="back" href="${route(theme.id)}">← みんなの返事</a>
+    <button type="button" class="text-action" data-copy-conversation>会話全体をコピー</button></div>
     <header class="conversation-head">${badge(p)}<div><h1>${esc(p.name)}</h1><p data-theme-title>${esc(theme.title)}</p></div></header>
     ${materials(theme.root)}<div id="messages"></div><div id="thread-state" role="status"></div>
     <form id="reply"><label for="reply-text">${esc(p.name)} に返信</label>
@@ -222,6 +225,10 @@ function showThread(theme, pid) {
     </form><div id="selection-actions" class="quote-action" role="group" aria-label="選択した一節の操作" hidden>
       <button type="button" id="quote-action" aria-keyshortcuts="Alt+Q">返信に引用</button>
       <button type="button" id="ask-side" aria-keyshortcuts="Alt+S">ちょっと聞く</button></div></section>`;
+  page.querySelector('[data-copy-conversation]').onclick = () => {
+    const thread = current.threads.find(thread => thread.participantId === pid);
+    return copyText(conversationText(current.root, thread.messages, p.name), '会話全体をコピーしました。');
+  };
   const form = page.querySelector('#reply');
   const text = form.querySelector('textarea');
   const send = form.querySelector('.primary');

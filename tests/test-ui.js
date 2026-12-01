@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { conversationText } from '../public/conversation-copy.js';
 import { appendQuote, messageBodyText, quotesAfterEdit, replyParts } from '../public/quotes.js';
 import { articleUrls, imageUrl, markdown, replyPreview, safeUrl, selectedSource } from '../public/view.js';
 
@@ -60,4 +61,24 @@ test('copying a message preserves original paragraphs and includes a separately 
   const reply = appendQuote({ text, quotes: [] }, quote);
   assert.equal(messageBodyText(reply), reply.text);
   assert.equal(messageBodyText({ text, quote }), '> 一行目\n> 二行目\n\n' + text);
+});
+
+test('conversation copy groups the opening post and each spoken turn, keeping old quoted replies intact', () => {
+  const messages = [
+    { role: 'assistant', text: '回答の冒頭。\n\nふたつ目の段落。' },
+    { role: 'user', text: 'なぜですか？', quote: { messageId: 'first', text: 'ふたつ目の段落。' } },
+    { role: 'assistant', text: '理由はふたつ。' },
+    { role: 'assistant', text: '' },
+  ];
+  assert.equal(conversationText({ text: '最初の質問。' }, messages, 'Claude'),
+    '【自分】\n最初の質問。\n\n【Claude】\n回答の冒頭。\n\nふたつ目の段落。\n\n【自分】\n> ふたつ目の段落。\n\nなぜですか？\n\n【Claude】\n理由はふたつ。');
+});
+
+test('conversation copy identifies attachment-only posts and lists a shared article URL once', () => {
+  const article = { url: 'https://example.com/article', text: '記事の本文' };
+  const image = { name: '添付画像.png', data: 'BASE64' };
+  assert.equal(conversationText({ text: '', articles: [article], images: [image] }, [], 'Claude'),
+    '【自分】\n記事：https://example.com/article\n画像：添付画像.png');
+  assert.equal(conversationText({ text: article.url, articles: [article] }, [], 'Claude'),
+    '【自分】\nhttps://example.com/article');
 });

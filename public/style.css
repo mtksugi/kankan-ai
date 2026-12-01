@@ -119,6 +119,7 @@ details summary { color: var(--mute); font-size: 13px; }
 .first-preview { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; line-height: 1.85; margin-top: 11px; font-size: 14px; }
 .latest { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; margin-top: 12px; border-top: 1px solid var(--line); padding-top: 8px; font-size: 12px; }
 .latest small { margin-right: 8px; }
+.conversation .section-head .back { margin-bottom: 0; }
 .conversation-head { display: flex; align-items: center; gap: 14px; margin: 1px 0 17px; }
 .conversation-head h1 { font-size: 32px; }
 .conversation-head p { font-size: 13px; color: var(--mute); overflow-wrap: anywhere; }
