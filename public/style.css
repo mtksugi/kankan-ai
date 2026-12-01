@@ -222,7 +222,7 @@ details summary { color: var(--mute); font-size: 13px; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .card-issue { display: flex; align-items: center; justify-content: space-between; gap: 5px; margin-top: 9px; padding: 6px 8px; background: #f8efe2; color: #75462e; border-radius: 4px; font-size: 12px; }
 .quoted a { text-decoration-color: #a7b49d; }
-.message:focus { outline: 2px solid #a5b49c; outline-offset: 4px; }
+.message:focus-visible { outline: 2px solid #a5b49c; outline-offset: 4px; }
 
 .topbar:has(#participants:not([hidden])) { position: sticky; top: 0; z-index: 4; background: var(--paper); }
 .desk { min-width: 0; }
@@ -276,6 +276,7 @@ details summary { color: var(--mute); font-size: 13px; }
 .model-fields input { margin-top: 6px; }
 .model-setting button { min-height: 38px; }
 .byline:has(.answer-model) { flex-wrap: wrap; }
+.answer-model:empty { display: none; }
 .answer-model { color: var(--mute); font-size: 11px; font-weight: 400; overflow-wrap: anywhere; }
 @media (max-width: 620px) {
   .model-setting { grid-template-columns: minmax(0, 1fr) var(--model-action-width); gap: 6px 12px; padding: 12px; }

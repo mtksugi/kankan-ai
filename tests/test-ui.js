@@ -1,8 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { conversationText } from '../public/conversation-copy.js';
+import { answerModelLabel } from '../public/model-settings.js';
 import { appendQuote, messageBodyText, quotesAfterEdit, replyParts } from '../public/quotes.js';
 import { articleUrls, imageUrl, markdown, replyPreview, safeUrl, selectedSource } from '../public/view.js';
+
+test('answer headers show the reported model only when the answer has one', () => {
+  assert.equal(answerModelLabel({ requested: 'alias', actual: 'reported-snapshot' }), 'reported-snapshot');
+  assert.equal(answerModelLabel({ requested: 'alias', actual: null }), '');
+  assert.equal(answerModelLabel(undefined), '');
+});
 
 test('article inputs accept Japanese prose, deduplicate URLs, and retain balanced parentheses', () => {
   assert.deepEqual(articleUrls('読む（https://example.com/wiki/A_(B)）。 https://example.com/wiki/A_(B)'),
