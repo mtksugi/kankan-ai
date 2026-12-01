@@ -72,10 +72,12 @@ async function refreshHistory() {
 }
 
 function addToHistory(theme) {
-  historyVersion++;
-  if (themes.some(t => t.id === theme.id)) return;
-  themes.unshift({ id: theme.id, title: theme.title });
-  updateHistory();
+  if (!themes.some(t => t.id === theme.id)) {
+    themes.unshift({ id: theme.id, title: theme.title });
+    updateHistory();
+  }
+  // A title event can arrive while the POST response (including attachments) is in flight.
+  refreshHistory().catch(err => notify(err.message));
 }
 function crumbs(label, href) {
   breadcrumbs.innerHTML = '<a href="#/">KanKan AI</a><span aria-hidden="true">/</span>' +
@@ -465,8 +467,12 @@ async function navigate() {
         const memories = await api('memories');
         if (version === revision) memoryView(memories);
       } else {
+        const historyBeforeLoad = themes;
         const theme = await api(endpoint(screen.id));
         if (version !== revision) return;
+        if (themes !== historyBeforeLoad) {
+          theme.title = themes.find(item => item.id === theme.id)?.title ?? theme.title;
+        }
         current = theme;
         if (screen.pid) showThread(theme, screen.pid);
         else overview(theme);

@@ -46,7 +46,7 @@ function renderModelRow(row, setting, { id, label, modelLabel = setting.name + '
 export function showSettings(page, settings, notify, side) {
   page.innerHTML = `<section class="settings"><a class="back" href="#/">← トップ</a><h1>設定</h1>
     <h2>参加者の既定モデル</h2><p class="intro">変更は次の回答から適用されます。モデルIDを直接入力することもできます。</p>
-    <div class="model-list"></div><h2 id="side-settings-title">ちょっと聞く</h2><p class="intro">サイドチャットの相手とモデルをまとめて保存します。</p>
+    <div class="model-list"></div><h2 id="side-settings-title">ちょっと聞く</h2><p class="intro">ここで選んだモデルは、新しいテーマの命名にも使います。最初の投稿と添付から、一覧に表示する名前を付けます。</p>
     <form class="model-list" id="side-settings" aria-labelledby="side-settings-title"><div class="model-setting"><label for="side-provider">相手</label><div class="model-fields"><select id="side-provider">
     ${settings.map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('')}</select></div></div><div class="model-setting" id="side-model-row"></div></form></section>`;
   for (const setting of settings) {
