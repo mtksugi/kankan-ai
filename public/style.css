@@ -273,6 +273,7 @@ details summary { color: var(--mute); font-size: 13px; }
 .model-fields input { margin-top: 6px; }
 .model-setting button { min-height: 38px; }
 .byline:has(.answer-model) { flex-wrap: wrap; }
+.answer-model:empty { display: none; }
 .answer-model { color: var(--mute); font-size: 11px; font-weight: 400; overflow-wrap: anywhere; }
 @media (max-width: 620px) {
   .model-setting { grid-template-columns: minmax(0, 1fr) var(--model-action-width); gap: 6px 12px; padding: 12px; }

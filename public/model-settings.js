@@ -1,8 +1,7 @@
 import { api, badge, esc } from './view.js';
 
 export function answerModelLabel(model) {
-  if (!model) return 'モデル未記録';
-  return '指定：' + (model.requested ?? '接続先の既定') + '　実モデル：' + (model.actual ?? '未報告');
+  return model?.actual ?? '';
 }
 
 function renderModelRow(row, setting, { id, label, modelLabel = setting.name + ' のモデル', model, changed, save, notify }) {
