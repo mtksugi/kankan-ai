@@ -9,14 +9,16 @@ try {
   let input = '';
   process.stdin.setEncoding('utf8');
   for await (const chunk of process.stdin) input += chunk;
+  const { localReader, ...message } = JSON.parse(input);
   const agent = await Agent.create({
     apiKey: process.env.CURSOR_API_KEY,
     model: {id: process.env.KANKAN_GROK_MODEL},
-    tools: ['webSearch'],
+    tools: localReader ? ['webSearch', 'mcp'] : ['webSearch'],
+    ...(localReader && {mcpServers: {kankan_files: localReader}}),
     local: {cwd: process.cwd(), settingSources: [], fs: emptyFs()}
   });
   try {
-    const run = await agent.send(JSON.parse(input), {
+    const run = await agent.send(message, {
       onDelta: ({update}) => {
         if (update.type === 'text-delta') emit({delta: update.text});
       }

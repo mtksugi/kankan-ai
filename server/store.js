@@ -35,7 +35,7 @@ function importedMemoryId(kind, text) {
   return importedPrefix + kind + '-' + digest;
 }
 
-function readRoot({ text = '', articles = [], images = [] }) {
+export function readRoot({ text = '', articles = [], images = [] }) {
   const root = {
     text: string(text, maxTextChars, `投稿は${maxTextChars.toLocaleString('ja-JP')}文字以内で入力してください。`, true).trim(),
     articles: list(articles, maxArticles, inputErrors.articles).map(article => {
@@ -84,6 +84,11 @@ export class Store {
       PRAGMA foreign_keys=ON;
       CREATE TABLE IF NOT EXISTS themes (
         id TEXT PRIMARY KEY, title TEXT NOT NULL, root TEXT NOT NULL, memory TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS local_files (
+        themeId TEXT NOT NULL REFERENCES themes(id) ON DELETE CASCADE, participantId TEXT NOT NULL,
+        name TEXT NOT NULL, path TEXT NOT NULL, directory INTEGER NOT NULL,
+        PRIMARY KEY(themeId, participantId, name)
       );
       CREATE TABLE IF NOT EXISTS threads (
         themeId TEXT REFERENCES themes(id), participantId TEXT, status TEXT NOT NULL, error TEXT,
@@ -165,8 +170,7 @@ export class Store {
     requireValue(edit.changes, 'メモが見つかりません。', 404);
   }
 
-  createTheme(body) {
-    const root = readRoot(body);
+  createTheme(body, root = readRoot(body)) {
     const themeId = randomUUID();
     const title = Array.from((root.text || root.articles[0]?.title || root.images[0]?.name || '記事').replace(/\s+/g, ' ')).slice(0, 64).join('');
     // Only the profile itself is shared; evidence excerpts may belong to private threads.
@@ -282,7 +286,7 @@ export class Store {
     return id;
   }
 
-  reply(themeId, participantId, body) {
+  prepareReply(themeId, participantId, body) {
     const thread = this.thread(themeId, participantId);
     requireValue(thread.status !== 'streaming', '回答の完了を待ってください。', 409);
     const first = this.db.prepare("SELECT text FROM messages WHERE themeId=? AND participantId=? AND role='assistant' ORDER BY rowid LIMIT 1").get(themeId, participantId);
@@ -320,6 +324,13 @@ export class Store {
     } else if (body.quote != null) {
       savedQuote = validateQuote(body.quote);
     }
+    return {text, savedQuote, authoredText};
+  }
+
+  reply(themeId, participantId, body, prepared = this.prepareReply(themeId, participantId, body)) {
+    // Filesystem resolution between validation and insertion can yield to another reply.
+    requireValue(this.thread(themeId, participantId).status !== 'streaming', '回答の完了を待ってください。', 409);
+    const {text, savedQuote, authoredText} = prepared;
     const userId = this.addMessage(themeId, participantId, 'user', text, savedQuote);
     const answerId = this.addMessage(themeId, participantId, 'assistant', '');
     this.status(themeId, participantId, 'streaming');
@@ -335,10 +346,19 @@ export class Store {
     return answer.id;
   }
 
+  rememberFiles(themeId, participantId, files) {
+    const insert = this.db.prepare(`INSERT INTO local_files VALUES(?,?,?,?,?)
+      ON CONFLICT(themeId,participantId,name) DO UPDATE SET path=excluded.path,directory=excluded.directory`);
+    for (const file of files) insert.run(themeId, participantId, file.name, file.path, Number(file.directory));
+  }
+
   context(themeId, participantId, answerId) {
     const { root, memory } = this.themeRow(themeId, 'root,memory');
     const history = this.messages(themeId, participantId).filter(msg => msg.id !== answerId && msg.text);
-    return { root: JSON.parse(root), memory: JSON.parse(memory), history };
+    const localFiles = this.db.prepare(`SELECT DISTINCT name,path,directory FROM local_files
+      WHERE themeId=? AND participantId IN ('',?)`).all(themeId, participantId)
+      .map(file => ({...file, directory: Boolean(file.directory)}));
+    return { root: JSON.parse(root), memory: JSON.parse(memory), history, localFiles };
   }
 
   append(answerId, chunk) {

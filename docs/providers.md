@@ -5,15 +5,23 @@ Mac上でサーバーを起動するアカウントに、各公式クライア�
 | 参加者 | 初回の準備 | 利用枠・入力 |
 |---|---|---|
 | ChatGPT | 公式Codex CLIをインストールし、`codex login` でChatGPTアカウントにログインする。 | CodexのChatGPTログインを指定して呼びます。既存ログインを使える公式経路として採用しました。ChatGPT Webとは利用できるモデルや口調が異なり得ます。画像はファイル添付、独自調査はWeb検索を使います。[Codexの認証](https://developers.openai.com/codex/auth/) |
-| Claude | 公式Claude Codeを起動し、Claudeプランでログインする。 | `claude -p` に画像を含むメッセージを渡します。利用ツールはWeb検索に絞っています。[Claudeプランの適用](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan) |
+| Claude | 公式Claude Codeを起動し、Claudeプランでログインする。 | `claude -p` に画像を含むメッセージを渡します。指定したローカル資料は標準のファイルツールで読みます。[Claudeプランの適用](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan) |
 | agy | Antigravity CLIを起動し、Googleアカウントでログインする。 | 非対話モードのJSON入力はテキストのみ対応のため、画像は一時ファイルで渡します。送信した全画像を読み取ったイベントを確認できた場合に回答を表示します。インストールしたCLIの出力形式や権限設定によっては画像の読み取りエラーになります。[入力形式](https://antigravity.google/docs/cli/headless/)・[契約枠](https://antigravity.google/docs/cli/credits) |
-| Grok | Cursorの個人アカウントで下記のSDKログインを行うか、サーバーに環境変数 `CURSOR_API_KEY` を渡す。 | Cursor SDK経由でGrokを指定します。画像を直接送信し、Web検索だけを許可します。利用枠・超過時の料金はCursorアカウントの設定に従います。[Cursor SDK](https://cursor.com/docs/sdk/typescript) |
+| Grok | Cursorの個人アカウントで下記のSDKログインを行うか、サーバーに環境変数 `CURSOR_API_KEY` を渡す。 | Cursor SDK経由でGrokを指定します。画像を直接送信し、Web検索と指定されたローカル資料の読み取りに対応します。利用枠・超過時の料金はCursorアカウントの設定に従います。[Cursor SDK](https://cursor.com/docs/sdk/typescript) |
 
 Cursor SDKの初回ログインは、依存関係をインストールしたリポジトリ直下で実行します。ブラウザで認証すると、SDKが認証情報をMacに保存します。次回からKanKan AIで再利用できます。
 
 ```sh
 node --input-type=module -e 'import {Cursor} from "@cursor/sdk"; await Cursor.auth.login({apiKeyName:"KanKan AI"})'
 ```
+
+## ローカルファイルを参照する
+
+最初の投稿または個別返信に、ファイルやフォルダの絶対パスを入れます。ホームフォルダは `~/` と書けます。たとえば次の投稿を4人に送ると、それぞれがフォルダ内を調べて答えます。
+
+> 「~/Product/primer-english」の中を調べて、復習間隔を決めるコードの場所と仕組みを教えて。
+
+パスは1行に単独で貼れます。文章の途中に入れるときや、同じ行に複数のパスを書くときは、それぞれを「」またはバッククォートで囲んでください。ファイルを1件指定した場合はそのファイルが対象です。個別返信で追加した資料は、その相手との会話で参照できます。最初に指定したときのファイル・フォルダの種別を保存します。移動した資料や導入前の会話の資料を使うときは、現在のパスをもう一度投稿してください。「ちょっと聞く」は質問ごとにその質問に書いたパスを参照します。各接続先には、参照した本文や検索結果が届きます。ソースコード・Markdown・設定ファイルなどの UTF-8 テキストは4人共通で読み取れます。画像を全員に見せるには投稿の画像添付を使います。
 
 ## 既定モデル
 
