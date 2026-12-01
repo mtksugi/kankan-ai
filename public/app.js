@@ -100,11 +100,21 @@ function parseRoute() {
   return { view: ['memory', 'settings', 'usage'].includes(view) ? view : 'home' };
 }
 
+function copyButton(target, label) {
+  const name = esc(label);
+  return `<button type="button" class="quiet copy-button" data-copy="${target}" aria-label="${name}" title="${name}">
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25"
+      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+      <path d="M4 10.5H3a1.5 1.5 0 0 1-1.5-1.5V3A1.5 1.5 0 0 1 3 1.5h6A1.5 1.5 0 0 1 10.5 3v1"/>
+      <rect x="5.5" y="5.5" width="9" height="9" rx="1.5"/>
+    </svg></button>`;
+}
+
 function materials(root) {
   const articles = root.articles || [];
   const images = root.images || [];
   const body = `<div class="root-text prose">${userMarkdown(root.text)}</div>` +
-    (root.text ? '<button type="button" class="text-action copy-root" data-copy-root>最初の質問をコピー</button>' : '') +
+    (root.text ? copyButton('root', '最初の質問をコピー') : '') +
     articles.map(a => `<div class="article"><div class="asset-title">${link(a.title || a.url, a.url)}</div>
       <details><summary>共有した本文</summary><p>${esc(a.text)}</p></details></div>`).join('') +
     (images.length ? '<div class="root-images">' + images.map(i =>
@@ -301,11 +311,11 @@ function updateThread(theme, pid) {
       node.tabIndex = -1;
       const copyLabel = message.role === 'user' ? '自分の返信をコピー' : provider(pid).name + 'の回答をコピー';
       node.innerHTML = `<div class="byline">${message.role === 'user' ? 'あなた' : badge(provider(pid)) + esc(provider(pid).name) + '<small class="answer-model"></small>'}
-          <button type="button" class="text-action copy-message" aria-label="${esc(copyLabel)}">コピー</button></div>
+          ${copyButton('message', copyLabel)}</div>
         <div class="prose"></div>`;
       container.append(node);
     }
-    node.querySelector('.copy-message').disabled = !(message.text || message.quote?.text);
+    node.querySelector('[data-copy="message"]').disabled = !(message.text || message.quote?.text);
     if (message.role === 'assistant') {
       const label = answerModelLabel(message.model);
       const metadata = node.querySelector('.answer-model');
@@ -527,11 +537,11 @@ async function requestUpdate(themeId) {
 }
 
 page.addEventListener('click', async event => {
-  if (event.target.closest('[data-copy-root]')) {
+  if (event.target.closest('[data-copy="root"]')) {
     await copyText(current.root.text, '最初の質問をコピーしました。');
     return;
   }
-  if (event.target.closest('.copy-message')) {
+  if (event.target.closest('[data-copy="message"]')) {
     const id = event.target.closest('[data-message]').dataset.message;
     const thread = current.threads.find(t => t.participantId === screen.pid);
     const message = thread.messages.find(m => m.id === id);

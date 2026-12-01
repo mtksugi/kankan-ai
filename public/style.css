@@ -127,8 +127,12 @@ details summary { color: var(--mute); font-size: 13px; }
 .root-summary[open] > summary { margin-bottom: 12px; }
 .message { margin-top: 24px; padding: 2px 0 18px; border-bottom: 1px solid var(--line); scroll-margin-top: 15px; }
 .byline { display: flex; align-items: center; gap: 8px; margin-bottom: 9px; font-size: 13px; font-weight: 650; }
-.copy-message { flex: none; margin-inline-start: auto; min-height: 24px; }
-.copy-root { margin-top: 6px; min-height: 24px; }
+.copy-button { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; color: var(--mute); }
+.byline .copy-button { flex: none; margin-inline-start: auto; }
+.root-summary .copy-button { margin-top: 6px; }
+@media (any-pointer: coarse) {
+  .copy-button { width: 44px; height: 44px; }
+}
 .from-user { padding: 14px 18px; background: #eef0e8; border: none; border-radius: 8px; }
 .from-user .byline { color: #45563d; }
 .prose { overflow-wrap: anywhere; line-height: 1.85; }
