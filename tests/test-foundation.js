@@ -238,6 +238,50 @@ test('interleaved quote sources survive saving; only the author’s comments ent
   } finally { store.db.close(); }
 });
 
+test('new themes use the side model for an independent title and preserve manual edits or the fallback', async t => {
+  const requests = [];
+  let release;
+  const app = await listen({ dbPath: ':memory:', providers: [
+    { id: 'main', async *generate() { yield '通常の回答'; } },
+    { id: 'side', defaultModel: 'default-side', async *generate(ctx) {
+      requests.push(ctx);
+      if (ctx.root.text === '生成失敗') throw new Error('offline');
+      await new Promise(resolve => { release = resolve; });
+      yield '庭の';
+      yield '水やり';
+    } },
+  ] });
+  t.after(() => { release?.(); return app.close(); });
+  const create = text => app.api('themes', { ...seed, text, participants: ['main'] }, { status: 201 });
+  const setSide = model => app.api('settings/side', { providerId: 'side', model }, { method: 'PATCH' });
+  await setSide('quick');
+  const first = await create('夏場の庭にはいつ水をやるといいですか？');
+  assert.equal((await finished(app.api, first.id)).threads[0].messages[0].text, '通常の回答');
+  const [ctx] = requests;
+  assert.equal(ctx.model, 'quick');
+  assert.equal(ctx.purpose, 'theme-title');
+  assert.deepEqual(ctx.root, first.root);
+  assert.deepEqual(ctx.memory, []);
+  assert.deepEqual(ctx.history, []);
+  release();
+  assert.deepEqual(await app.api('themes'), [{ id: first.id, title: '庭の水やり' }]);
+  assert.deepEqual((await app.api('themes/' + first.id)).root, first.root);
+  await app.api('themes/' + first.id + '/threads/main/messages', { text: '続き' }, { status: 201 });
+  assert.equal(requests.length, 1);
+
+  await setSide(null);
+  const second = await create('手動で命名');
+  assert.equal(requests[1].model, 'default-side');
+  await app.api('themes/' + second.id, { title: '自分のタイトル' }, { method: 'PATCH' });
+  assert.equal(requests[1].signal.aborted, true);
+  release();
+  assert.equal((await app.api('themes/' + second.id)).title, '自分のタイトル');
+  const failed = await create('生成失敗');
+  const saved = await finished(app.api, failed.id);
+  assert.equal(saved.title, '生成失敗');
+  assert.equal(saved.threads[0].status, 'done');
+});
+
 test('renaming validates the title and persists it independently of the original post', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'kankan-title-'));
   const options = { dbPath: join(dir, 'data.db'), providers: [{ id: 'a', name: 'A', async *generate() { yield '返事'; } }] };

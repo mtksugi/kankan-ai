@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { createUsageReader } from './usage.js';
 import { fetchArticle } from './articles.js';
 import { sideContext, streamSideReply } from './side-chat.js';
+import { maxTitleChars } from '../public/input-policy.js';
 import { requireValue, Store } from './store.js';
 
 const publicDir = new URL('../public/', import.meta.url);
@@ -153,6 +154,32 @@ export function createApp({ dbPath, providers, learn = () => {}, usage = createU
     if (text) learn({ db: store.db, themeId, participantId, messageId, text });
   }
 
+  function launchTitle({ id, root }) {
+    const { providerId, model } = store.sideSetting();
+    const provider = byId.get(providerId);
+    if (!provider) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const done = (async () => {
+      try {
+        let title = '';
+        const context = { purpose: 'theme-title', root, memory: [], history: [], model: model ?? provider.defaultModel ?? null, signal };
+        for await (const chunk of provider.generate(context)) {
+          signal.throwIfAborted();
+          if (typeof chunk !== 'string') return;
+          title += chunk;
+          if (title.trim().length > maxTitleChars) return;
+        }
+        signal.throwIfAborted();
+        publish('themes', store.renameTheme(id, title.trim()));
+      } catch (error) {
+        if (!signal.aborted) console.warn('テーマ名を生成できませんでした。', error.name);
+      }
+    })();
+    runs.set(id, { controller, done, themeId: id });
+    done.finally(() => runs.delete(id));
+  }
+
   async function route(req, res) {
     checkLocal(req);
     const url = new URL(req.url, 'http://localhost');
@@ -218,6 +245,7 @@ export function createApp({ dbPath, providers, learn = () => {}, usage = createU
     }
     if (themePath && method === 'PATCH') {
       const change = store.renameTheme(themePath[1], body.title);
+      runs.get(change.id)?.controller.abort();
       publish('themes', change);
       return json(res, 200, change);
     }
@@ -239,7 +267,9 @@ export function createApp({ dbPath, providers, learn = () => {}, usage = createU
       });
       publish('themes', { id: themeId });
       for (const task of tasks) launch(...task);
-      return json(res, 201, store.theme(themeId));
+      const theme = store.theme(themeId);
+      launchTitle(theme);
+      return json(res, 201, theme);
     }
 
     const thread = path.match(/^\/api\/themes\/([\w-]+)\/threads(?:\/([\w-]+)\/(messages|retry))?$/);
