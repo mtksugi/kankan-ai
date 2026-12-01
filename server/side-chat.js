@@ -12,7 +12,7 @@ export function sideContext({ passage, history, model }) {
       (role === 'assistant' || item.text.length <= maxTextChars), 'サイドチャットの発言を確認してください。');
     return { role, text: item.text };
   });
-  return { root: { text: passage, images: [], articles: [] }, memory: [], history: messages, model };
+  return { purpose: 'side-chat', root: { text: passage, images: [], articles: [] }, memory: [], history: messages, model };
 }
 
 export async function streamSideReply(res, provider, context, controller) {

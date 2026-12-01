@@ -12,6 +12,8 @@
     "test": "node --test tests/*.js"
   },
   "dependencies": {
-    "@cursor/sdk": "1.5.2"
+    "@cursor/sdk": "1.5.2",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
   }
 }
