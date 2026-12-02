@@ -130,7 +130,7 @@ test('explicit model flags, native defaults and Cursor environment precedence', 
   const orig = process.env.KANKAN_GROK_MODEL;
   t.after(() => { if (orig === undefined) delete process.env.KANKAN_GROK_MODEL; else process.env.KANKAN_GROK_MODEL = orig; });
   delete process.env.KANKAN_GROK_MODEL;
-  const cursorModel = async model => (await prepareRequest('grok', { ...bare, model }, tmpdir())).env.KANKAN_GROK_MODEL;
+  const cursorModel = async model => JSON.parse((await prepareRequest('grok', { ...bare, model }, tmpdir())).input).model.id;
   assert.equal(await cursorModel(null), 'grok-4.7');
   process.env.KANKAN_GROK_MODEL = 'env-model';
   assert.equal(await cursorModel(null), 'env-model');
@@ -235,4 +235,19 @@ test('missing, unknown, echoed, broken or interrupted model reports never fabric
   }
   await assert.rejects(chunks(stream([{final:modelMarker + 'Grok 4.7]]'}])), /回答本文/);
   assert.deepEqual(reports, []);
+});
+
+test('Claude, Gemini and Cursor receive an effort override only when selected', async () => {
+  const base = {...context, root:{text:'test', images:[], articles:[]}};
+  for (const reasoningEffort of [null, 'high']) {
+    for (const id of ['claude', 'agy']) {
+      const {args} = await prepareRequest(id, {...base, reasoningEffort}, tmpdir());
+      const i = args.indexOf('--effort');
+      assert.equal(i >= 0, Boolean(reasoningEffort));
+      if (i >= 0) assert.equal(args[i + 1], reasoningEffort);
+    }
+    const request = await prepareRequest('grok', {...base, model:'grok-4.7', reasoningEffort}, tmpdir());
+    assert.deepEqual(JSON.parse(request.input).model, reasoningEffort
+      ? {id:'grok-4.7', params:[{id:'reasoning_effort', value:'high'}]} : {id:'grok-4.7'});
+  }
 });

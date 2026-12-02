@@ -12,7 +12,7 @@ const names = {chatgpt:'ChatGPT', claude:'Claude', agy:'agy', grok:'Grok'};
 const modelSuggestions = {
   chatgpt: ['gpt-6.2-astra', 'gpt-6.2-sol'],
   claude: ['claude-fable-5-2', 'fable', 'opus', 'sonnet'],
-  agy: ['gemini-4-neon-high', 'gemini-3.8-flash-low'],
+  agy: ['gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen'],
   grok: ['grok-4.7']
 };
 const grokDefault = () => process.env.KANKAN_GROK_MODEL || 'grok-4.7';
@@ -69,6 +69,7 @@ export async function prepareRequest(id, context, cwd) {
   const reader = {command: process.execPath, args: [localReader, JSON.stringify(roots)]};
   const env = cliEnvironment();
   const modelArgs = context.model ? ['--model', context.model] : [];
+  const effortArgs = context.reasoningEffort ? ['--effort', context.reasoningEffort] : [];
   const common = {name:names[id], cwd, env, modelMarker};
   if (id === 'chatgpt') {
     const paths = await saveImages(images, cwd);
@@ -90,7 +91,7 @@ export async function prepareRequest(id, context, cwd) {
     const input = JSON.stringify({type:'user',message:{role:'user',content}}) + '\n';
     const directories = files.filter(file => file.directory).flatMap(file => ['--add-dir', file.path]);
     const tools = files.length ? 'WebSearch,Read,Glob,Grep' : 'WebSearch';
-    const args = ['-p',...modelArgs,...directories,'--safe-mode','--restricted','--strict-mcp-config','--no-chrome','--disable-slash-commands','--no-session-persistence',
+    const args = ['-p',...modelArgs,...effortArgs,...directories,'--safe-mode','--restricted','--strict-mcp-config','--no-chrome','--disable-slash-commands','--no-session-persistence',
       '--permission-mode','dontAsk','--tools',tools,'--allowedTools',tools,'--output-format','stream-json','--input-format','stream-json','--include-partial-messages','--verbose'];
     return {...common,command:'claude',args,input};
   }
@@ -114,15 +115,16 @@ export async function prepareRequest(id, context, cwd) {
       allowNonWorkspaceAccess: false,
       permissions: {deny, allow}
     };
-    const args = [...modelArgs,'--sandbox','--mode','plan','--disable-slash-commands','--settings',JSON.stringify(settings),'--input-format','stream-json','--output-format','stream-json'];
+    const args = [...modelArgs,...effortArgs,'--sandbox','--mode','plan','--disable-slash-commands','--settings',JSON.stringify(settings),'--input-format','stream-json','--output-format','stream-json'];
     const attachmentNote = paths.length ? '\n添付画像を一枚ずつ 画像読み取りツールで開いてから返答してください。\n' + paths.join('\n') : '';
     const input = JSON.stringify({event:'user',message:{content:prompt + attachmentNote}}) + '\n';
     return {...common,command:'agy',args,input,requiredImages:paths};
   }
   if (id !== 'grok') throw new Error('未登録の参加者です。');
   if (process.env.CURSOR_API_KEY) env.CURSOR_API_KEY = process.env.CURSOR_API_KEY;
-  env.KANKAN_GROK_MODEL = context.model ?? grokDefault();
-  const input = JSON.stringify({...(roots.length && {localReader:reader}),text:prompt,images:images.map(({type,data}) => ({mimeType:type,data}))});
+  const model = {id: context.model ?? grokDefault()};
+  if (context.reasoningEffort) model.params = [{id:'reasoning_effort', value:context.reasoningEffort}];
+  const input = JSON.stringify({model, ...(roots.length && {localReader:reader}),text:prompt,images:images.map(({type,data}) => ({mimeType:type,data}))});
   return {...common,command:process.execPath,args:[cursorWorker],input};
 }
 

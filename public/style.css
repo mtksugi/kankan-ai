@@ -254,12 +254,21 @@ details summary { color: var(--mute); font-size: 13px; }
 .theme-rename > div { display: flex; justify-content: flex-end; gap: 6px; margin-top: 6px; }
 .theme-rename .primary { min-height: 30px; padding: 3px 12px; font-size: 13px; }
 
-.settings h2 { margin-top: 27px; }
-.settings .intro { margin-top: 5px; }
-.model-list { --model-action-width: 3.5rem; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); }
-.model-setting { display: grid; grid-template-columns: minmax(100px, 1fr) minmax(0, 2fr) var(--model-action-width); align-items: start; column-gap: 14px; padding: 17px 20px; }
-.model-setting + .model-setting { border-top: 1px solid var(--line); }
-.model-setting label { display: flex; align-items: center; gap: 9px; min-height: 38px; font-size: 14px; font-weight: 650; }
+.settings h2 { margin-top: 28px; }
+.settings .intro { margin: 4px 0 14px; }
+.model-list { --model-action-width: 3.6rem; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+.model-setting, .settings-columns { display: grid; align-items: center; gap: 10px 16px; padding: 13px 18px; }
+.model-setting { grid-template-columns: minmax(100px, 1fr) minmax(0, 2fr) var(--model-action-width); }
+.participants { --setting-columns: minmax(95px, .85fr) minmax(0, 1.85fr) minmax(0, 1fr) var(--model-action-width); }
+.participants .model-setting, .settings-columns { grid-template-columns: var(--setting-columns); }
+.settings-columns { padding-block: 8px; border-radius: 9px 9px 0 0; background: var(--rail); color: var(--mute); font-size: 12px; font-weight: 600; }
+.model-setting + .model-setting, .settings-columns + .model-setting { border-top: 1px solid var(--line); }
+.setting-name, #side-settings .model-setting > label { display: flex; align-items: center; gap: 9px; font-size: 14px; font-weight: 650; }
+.mobile-field-label { display: none; }
+.setting-save { min-height: 36px; padding: 4px 8px; border-radius: 6px; color: white; background: var(--accent); font-size: 13px; font-weight: 600; }
+.setting-save:disabled { visibility: hidden; }
+.setting-save:hover { background: #32492e; }
+.participants .setting-save { grid-column: 4; }
 .model-fields select, .model-fields input, .memory-choice-kind select { width: 100%; min-height: 38px; border-radius: 5px; border: 1px solid #c5c9c0; background: var(--surface); padding: 5px 9px; font-size: 14px; }
 .model-fields { min-width: 0; }
 .memory-choice-kind select { width: auto; }
@@ -279,9 +288,23 @@ details summary { color: var(--mute); font-size: 13px; }
 .model-setting button { min-height: 38px; }
 .answer-model:empty { display: none; }
 .answer-model { min-width: 0; color: var(--mute); font-size: 11px; font-weight: 400; word-break: keep-all; overflow-wrap: anywhere; }
-@media (max-width: 620px) {
-  .model-setting { grid-template-columns: minmax(0, 1fr) var(--model-action-width); gap: 6px 12px; padding: 12px; }
-  .model-setting label { grid-column: 1 / -1; }
+@media (max-width: 700px) {
+  .settings-columns { display: none; }
+  .settings-columns + .model-setting { border-top: 0; }
+  .model-setting { grid-template-columns: minmax(0, 1fr) var(--model-action-width); gap: 6px 12px; padding: 14px; }
+  .model-setting > label { grid-column: 1 / -1; }
+  .participants .model-setting { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); grid-template-areas: "name save" "model effort"; align-items: start; gap: 7px 10px; }
+  .participants .setting-name { grid-area: name; align-self: center; }
+  .participants .setting-save { grid-area: save; min-height: 29px; justify-self: end; padding: 2px 12px; }
+  .participants .model-choice { grid-area: model; }
+  .participants .effort-choice { grid-area: effort; }
+  .participants .mobile-field-label { display: block; margin-bottom: 3px; color: var(--mute); font-size: 12px; }
+}
+@media (max-width: 385px) {
+  .participants .model-setting { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name save" "model model" "effort effort"; }
+  .participants .model-fields { display: grid; grid-template-columns: 5.1em minmax(0, 1fr); align-items: center; gap: 0 8px; }
+  .participants .model-fields input { grid-column: 2; }
+  .participants .mobile-field-label { margin: 0; }
 }
 
 #selection-actions { padding: 3px; white-space: nowrap; }

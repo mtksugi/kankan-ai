@@ -388,7 +388,7 @@ test('provider settings persist, apply to future runs and leave pre-upgrade answ
   const firstId = legacy.addThread(themeId, 'chatgpt');
   legacy.append(firstId, '過去の回答');
   legacy.status(themeId, 'chatgpt', 'done');
-  legacy.db.exec('DROP TABLE answer_models; DROP TABLE model_preferences; DROP TABLE chatgpt_reasoning');
+  legacy.db.exec('DROP TABLE answer_models; DROP TABLE model_preferences; DROP TABLE reasoning_preferences; CREATE TABLE chatgpt_reasoning(id INTEGER PRIMARY KEY, effort TEXT); INSERT INTO chatgpt_reasoning VALUES(1, \'medium\')');
   legacy.db.close();
   const efforts = [];
   const provider = { id: 'chatgpt', name: 'ChatGPT', async *generate({ model, onModel, reasoningEffort }) {
@@ -406,7 +406,7 @@ test('provider settings persist, apply to future runs and leave pre-upgrade answ
   };
   const [initial] = await app.api('settings/models');
   assert.equal(initial.model, null);
-  assert.equal(initial.reasoningEffort, null);
+  assert.equal(initial.reasoningEffort, 'medium');
   await set('--bad', 400);
   await app.api(settings, { model: 'alias', reasoningEffort: 'high' }, { method: 'PATCH' });
   await app.api(settings, { model: 'wrong', reasoningEffort: 'unknown' }, { method: 'PATCH', status: 400 });
@@ -580,4 +580,31 @@ test('each generation snapshots explicit selections, including retries and Grok�
   assert.deepEqual(latest.claude, { requested: null, actual: 'claude-snapshot' });
   assert.deepEqual(latest.grok, { requested: selected, actual: null, selfReported: 'reported-grok' });
   assert.deepEqual(latest.agy, { requested: null, actual: null });
+});
+
+test('participant effort settings are independent and Gemini records its requested variant', async t => {
+  const seen = new Map();
+  const providers = ['agy', 'grok', 'claude'].map(id => ({id, name:id, async *generate(ctx) {
+    if (!ctx.purpose) seen.set(id, [ctx.model, ctx.reasoningEffort]);
+    yield 'ok';
+  }}));
+  const app = await listen({dbPath:':memory:', providers});
+  t.after(() => app.close());
+  const set = (id, model, reasoningEffort, status = 200) =>
+    app.api('settings/models/' + id, {model, reasoningEffort}, {method:'PATCH', status});
+  await set('agy', 'gemini-4-neon-high', 'low');
+  await set('agy', 'gemini-4-carbon', 'xhigh', 400);
+  await set('agy', 'claude-opus-5-5-high', 'xhigh', 400);
+  await set('agy', 'claude-sonnet-5-5', 'xhigh', 400);
+  await set('claude', 'fable', 'max');
+  await set('grok', 'grok-4.7', 'xhigh');
+  await set('grok', 'grok-4.7', 'max', 400);
+  const {id} = await app.api('themes', {text:'test', participants:providers.map(p => p.id)}, {status:201});
+  const {threads} = await finished(app.api, id);
+  assert.deepEqual(seen.get('agy'), ['gemini-4-neon-low','low']);
+  assert.equal(threads.find(t => t.participantId === 'agy').messages[0].model.requested, 'gemini-4-neon-low');
+  assert.deepEqual(seen.get('claude'), ['fable','max']);
+  assert.deepEqual(seen.get('grok'), ['grok-4.7','xhigh']);
+  await set('agy', null, null);
+  assert.deepEqual((await app.api('settings/models')).map(s => s.reasoningEffort), [null,'xhigh','max']);
 });
