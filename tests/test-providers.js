@@ -43,6 +43,18 @@ test('only public fields of the selected history and frozen profile enter provid
 });
 
 const chunks = stream => Array.fromAsync(stream);
+test('Codex receives the selected reasoning effort on both model routes and omits an unset override', async () => {
+  const root = {text:'topic', articles:[], images:[]};
+  for (const model of [null, 'gpt-6.2-astra']) {
+    for (const reasoningEffort of [null, 'high']) {
+      const req = await prepareRequest('chatgpt', {...context, root, model, reasoningEffort}, tmpdir());
+      assert.equal(Boolean(req.appServer), !model);
+      const args = req.args.filter(arg => arg.startsWith('model_reasoning_effort='));
+      assert.deepEqual(args, reasoningEffort ? ['model_reasoning_effort="high"'] : []);
+      if (reasoningEffort) assert.equal(req.args[req.args.indexOf(args[0]) - 1], '-c');
+    }
+  }
+});
 test('provider transcripts exclude thinking/tools and emit each answer once', async () => {
   const inputs = {
     chatgpt:[{type:'item.completed',item:{type:'reasoning',text:'private'}},{type:'item.completed',item:{type:'agent_message',text:'hello'}}],
@@ -118,7 +130,7 @@ test('explicit model flags, native defaults and Cursor environment precedence', 
   const orig = process.env.KANKAN_GROK_MODEL;
   t.after(() => { if (orig === undefined) delete process.env.KANKAN_GROK_MODEL; else process.env.KANKAN_GROK_MODEL = orig; });
   delete process.env.KANKAN_GROK_MODEL;
-  const cursorModel = async model => (await prepareRequest('grok', { ...bare, model }, tmpdir())).env.KANKAN_GROK_MODEL;
+  const cursorModel = async model => JSON.parse((await prepareRequest('grok', { ...bare, model }, tmpdir())).input).model.id;
   assert.equal(await cursorModel(null), 'grok-4.7');
   process.env.KANKAN_GROK_MODEL = 'env-model';
   assert.equal(await cursorModel(null), 'env-model');
@@ -223,4 +235,19 @@ test('missing, unknown, echoed, broken or interrupted model reports never fabric
   }
   await assert.rejects(chunks(stream([{final:modelMarker + 'Grok 4.7]]'}])), /回答本文/);
   assert.deepEqual(reports, []);
+});
+
+test('Claude, Gemini and Cursor receive an effort override only when selected', async () => {
+  const base = {...context, root:{text:'test', images:[], articles:[]}};
+  for (const reasoningEffort of [null, 'high']) {
+    for (const id of ['claude', 'agy']) {
+      const {args} = await prepareRequest(id, {...base, reasoningEffort}, tmpdir());
+      const i = args.indexOf('--effort');
+      assert.equal(i >= 0, Boolean(reasoningEffort));
+      if (i >= 0) assert.equal(args[i + 1], reasoningEffort);
+    }
+    const request = await prepareRequest('grok', {...base, model:'grok-4.7', reasoningEffort}, tmpdir());
+    assert.deepEqual(JSON.parse(request.input).model, reasoningEffort
+      ? {id:'grok-4.7', params:[{id:'reasoning_effort', value:'high'}]} : {id:'grok-4.7'});
+  }
 });
