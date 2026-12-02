@@ -388,9 +388,11 @@ test('provider settings persist, apply to future runs and leave pre-upgrade answ
   const firstId = legacy.addThread(themeId, 'chatgpt');
   legacy.append(firstId, '過去の回答');
   legacy.status(themeId, 'chatgpt', 'done');
-  legacy.db.exec('DROP TABLE answer_models; DROP TABLE model_preferences');
+  legacy.db.exec('DROP TABLE answer_models; DROP TABLE model_preferences; DROP TABLE chatgpt_reasoning');
   legacy.db.close();
-  const provider = { id: 'chatgpt', name: 'ChatGPT', async *generate({ model, onModel }) {
+  const efforts = [];
+  const provider = { id: 'chatgpt', name: 'ChatGPT', async *generate({ model, onModel, reasoningEffort }) {
+    efforts.push(reasoningEffort);
     if (model === 'alias') onModel('actual-snapshot');
     yield model ?? 'default';
   } };
@@ -402,12 +404,16 @@ test('provider settings persist, apply to future runs and leave pre-upgrade answ
     await app.api('themes/' + themeId + '/threads/chatgpt/messages', { text: '続き' }, { status: 201 });
     return (await finished(app.api, themeId)).threads[0].messages;
   };
-  assert.equal((await app.api('settings/models'))[0].model, null);
+  const [initial] = await app.api('settings/models');
+  assert.equal(initial.model, null);
+  assert.equal(initial.reasoningEffort, null);
   await set('--bad', 400);
-  await set('alias');
+  await app.api(settings, { model: 'alias', reasoningEffort: 'high' }, { method: 'PATCH' });
+  await app.api(settings, { model: 'wrong', reasoningEffort: 'unknown' }, { method: 'PATCH', status: 400 });
   await app.close();
   app = await listen({ dbPath, providers: [provider] });
   assert.equal((await app.api('settings/models'))[0].model, 'alias');
+  assert.equal((await app.api('settings/models'))[0].reasoningEffort, 'high');
   await reply();
   await set(null);
   const messages = await reply();
@@ -416,6 +422,9 @@ test('provider settings persist, apply to future runs and leave pre-upgrade answ
   assert.equal(messages[2].text, 'alias');
   assert.deepEqual(messages[4].model, { requested: null, actual: null });
   assert.equal(messages[4].text, 'default');
+  await app.api(settings, { model: null, reasoningEffort: null }, { method: 'PATCH' });
+  await reply();
+  assert.deepEqual(efforts, ['high', 'high', null]);
 });
 
 test('side chats isolate the selected passage, history and model; deletion cancels the active response', async t => {

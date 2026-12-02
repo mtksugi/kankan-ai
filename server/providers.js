@@ -74,6 +74,7 @@ export async function prepareRequest(id, context, cwd) {
     const paths = await saveImages(images, cwd);
     const disabled = ['shell_tool','unified_exec','apps','plugins','hooks','browser_use','computer_use','multi_agent','multi_agent_v2','view_image','image_generation','memories'];
     const controls = ['-c','forced_login_method="chatgpt"', ...disabled.flatMap(feature => ['--disable',feature])];
+    if (context.reasoningEffort) controls.push('-c', 'model_reasoning_effort=' + JSON.stringify(context.reasoningEffort));
     if (!context.purpose && !context.model) {
       return codexSessionRequest(common, controls, prompt, paths, roots.length ? reader : null);
     }

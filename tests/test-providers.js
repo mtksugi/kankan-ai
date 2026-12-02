@@ -43,6 +43,18 @@ test('only public fields of the selected history and frozen profile enter provid
 });
 
 const chunks = stream => Array.fromAsync(stream);
+test('Codex receives the selected reasoning effort on both model routes and omits an unset override', async () => {
+  const root = {text:'topic', articles:[], images:[]};
+  for (const model of [null, 'gpt-6.2-astra']) {
+    for (const reasoningEffort of [null, 'high']) {
+      const req = await prepareRequest('chatgpt', {...context, root, model, reasoningEffort}, tmpdir());
+      assert.equal(Boolean(req.appServer), !model);
+      const args = req.args.filter(arg => arg.startsWith('model_reasoning_effort='));
+      assert.deepEqual(args, reasoningEffort ? ['model_reasoning_effort="high"'] : []);
+      if (reasoningEffort) assert.equal(req.args[req.args.indexOf(args[0]) - 1], '-c');
+    }
+  }
+});
 test('provider transcripts exclude thinking/tools and emit each answer once', async () => {
   const inputs = {
     chatgpt:[{type:'item.completed',item:{type:'reasoning',text:'private'}},{type:'item.completed',item:{type:'agent_message',text:'hello'}}],

@@ -16,6 +16,8 @@ export function validateModel(model) {
       'モデルIDは128文字以内の半角英数字・ピリオド・ハイフン・下線・コロン・スラッシュで入力してください。');
 }
 
+export const reasoningEfforts = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+
 function string(value, max, label, optional = false) {
   requireValue(typeof value === 'string' && value.length <= max && (optional || value.trim()), label);
   return value;
@@ -101,6 +103,9 @@ export class Store {
       CREATE INDEX IF NOT EXISTS message_thread ON messages(themeId,participantId);
       CREATE TABLE IF NOT EXISTS model_preferences (
         participantId TEXT PRIMARY KEY, model TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS chatgpt_reasoning (
+        id INTEGER PRIMARY KEY CHECK(id = 1), effort TEXT NOT NULL
       );
       CREATE TABLE IF NOT EXISTS side_settings (
         id INTEGER PRIMARY KEY CHECK(id = 1), providerId TEXT NOT NULL, model TEXT
@@ -247,14 +252,20 @@ export class Store {
     return this.db.prepare('SELECT model FROM model_preferences WHERE participantId=?').get(participantId)?.model ?? null;
   }
 
-  setPreferredModel(participantId, model) {
-    validateModel(model);
-    if (model === null) {
-      this.db.prepare('DELETE FROM model_preferences WHERE participantId=?').run(participantId);
-      return;
-    }
+  chatgptReasoningEffort() {
+    return this.db.prepare('SELECT effort FROM chatgpt_reasoning WHERE id=1').get()?.effort ?? null;
+  }
 
-    this.db.prepare('INSERT INTO model_preferences VALUES (?,?) ON CONFLICT(participantId) DO UPDATE SET model=excluded.model').run(participantId, model);
+  setPreferredModel(participantId, model, effort) {
+    validateModel(model);
+    requireValue(effort === undefined || (participantId === 'chatgpt' && (effort === null || reasoningEfforts.includes(effort))), 'ChatGPTの推論の深さを確認してください。');
+    this.transaction(() => {
+      if (model === null) this.db.prepare('DELETE FROM model_preferences WHERE participantId=?').run(participantId);
+      else this.db.prepare('INSERT INTO model_preferences VALUES (?,?) ON CONFLICT(participantId) DO UPDATE SET model=excluded.model').run(participantId, model);
+      if (effort === undefined) return;
+      if (effort === null) this.db.exec('DELETE FROM chatgpt_reasoning');
+      else this.db.prepare('INSERT INTO chatgpt_reasoning VALUES (1,?) ON CONFLICT(id) DO UPDATE SET effort=excluded.effort').run(effort);
+    });
   }
 
   startAnswerModel(answerId, requested, explicit) {
