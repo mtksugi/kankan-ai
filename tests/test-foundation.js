@@ -412,7 +412,7 @@ test('provider settings persist, apply to future runs and leave pre-upgrade answ
   await set(null);
   const messages = await reply();
   assert.equal(messages[0].model, undefined);
-  assert.deepEqual(messages[2].model, { requested: 'alias', actual: 'actual-snapshot' });
+  assert.deepEqual(messages[2].model, { requested: 'alias', explicit: true, actual: 'actual-snapshot' });
   assert.equal(messages[2].text, 'alias');
   assert.deepEqual(messages[4].model, { requested: null, actual: null });
   assert.equal(messages[4].text, 'default');
@@ -467,8 +467,18 @@ test('a migrated answer keeps its provider metadata; self-reports follow a singl
   const legacy = new Store(path);
   const {themeId} = legacy.createTheme({text:'質問'});
   const first = legacy.addThread(themeId, 'grok');
-  legacy.db.exec('ALTER TABLE answer_models DROP COLUMN selfReported');
-  legacy.db.prepare('INSERT INTO answer_models VALUES (?,?,?)').run(first, 'alias', 'old-snapshot');
+  legacy.db.exec(`
+    DROP TABLE answer_models;
+    CREATE TABLE answer_models (
+      messageId TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE, requested TEXT, actual TEXT
+    );
+  `);
+  const archivedChat = legacy.addThread(themeId, 'chatgpt');
+  const insert = legacy.db.prepare('INSERT INTO answer_models VALUES (?,?,?)');
+  insert.run(first, 'alias', 'old-snapshot');
+  insert.run(archivedChat, 'chosen-before-upgrade', null);
+  legacy.append(archivedChat, '当時の回答');
+  legacy.status(themeId, 'chatgpt', 'done');
   legacy.append(first, '過去の回答');
   legacy.status(themeId, 'grok', 'done');
   legacy.db.close();
@@ -491,7 +501,9 @@ test('a migrated answer keeps its provider metadata; self-reports follow a singl
     return (await finished(app.api, themeId)).threads[0];
   }
   const {messages} = await respond();
-  assert.equal(messages[0].model.actual, 'old-snapshot');
+  assert.deepEqual(messages[0].model, { requested: 'alias', actual: 'old-snapshot' });
+  const archived = (await app.api('themes/' + themeId)).threads.find(t => t.participantId === 'chatgpt');
+  assert.deepEqual(archived.messages[0].model, { requested: 'chosen-before-upgrade', explicit: true, actual: null });
   assert.equal(messages[2].model.selfReported, 'Grok A');
   assert.equal((await respond()).status, 'error');
   await app.api(endpoint + 'retry', {}, {status:201});
@@ -502,4 +514,61 @@ test('a migrated answer keeps its provider metadata; self-reports follow a singl
   const restored = (await app.api('themes/' + themeId)).threads[0].messages.filter(m => m.role === 'assistant');
   assert.deepEqual(restored.map(m => m.model.selfReported), [undefined, 'Grok A', 'Grok B', undefined]);
   assert.deepEqual(restored.map(m => m.text), ['過去の回答', '回答1', '回答3', '回答4']);
+});
+
+test('each generation snapshots explicit selections, including retries and Grok’s implicit SDK default', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'kankan-selected-'));
+  const dbPath = join(dir, 'data.db');
+  const ids = ['chatgpt', 'claude', 'agy', 'grok'];
+  const selected = 'selected-at-send';
+  const calls = [];
+  const providers = ids.map(id => ({
+    id, name: id, defaultModel: id === 'grok' ? selected : null,
+    async *generate({ purpose, model, explicitModel, onModel }) {
+      if (purpose === 'theme-title') { yield '短い名前'; return; }
+      calls.push({ id, model, explicitModel });
+      if (id === 'chatgpt' && !explicitModel) {
+        onModel('thread-start-model', 'session');
+        onModel('turn-routing-model', 'rerouted');
+        if (calls.filter(c => c.id === id).length === 2) throw new Error('中断');
+      }
+      if (id === 'claude') onModel('claude-snapshot');
+      if (id === 'grok' && !explicitModel) onModel('reported-grok', 'self-reported');
+      yield '応答';
+    },
+  }));
+  let app = await listen({ dbPath, providers });
+  t.after(async () => { await app.close(); await rm(dir, {recursive:true, force:true}); });
+  const set = (id, model) => app.api('settings/models/' + id, {model}, {method:'PATCH'});
+  for (const id of ids) await set(id, selected);
+  const {id: themeId} = await app.api('themes', {text:'質問', participants:ids}, {status:201});
+  const turns = 'themes/' + themeId + '/threads/';
+  await finished(app.api, themeId);
+  assert.ok(ids.every(id => calls.some(c => c.id === id && c.explicitModel && c.model === selected)));
+  for (const id of ids) {
+    await set(id, null);
+    await app.api(turns + id + '/messages', {text:'続き'}, {status:201});
+  }
+  const second = await finished(app.api, themeId);
+  const chat = second.threads.find(t => t.participantId === 'chatgpt');
+  assert.equal(chat.status, 'error');
+  assert.deepEqual(chat.messages.at(-1).model, {
+    requested: null, actual: null, session: 'thread-start-model', rerouted: 'turn-routing-model',
+  });
+  await set('chatgpt', 'new-on-retry');
+  await app.api(turns + 'chatgpt/retry', {}, {status:201});
+  await finished(app.api, themeId);
+  await set('chatgpt', 'next-setting');
+  await app.close();
+  app = await listen({ dbPath, providers });
+  const restored = await app.api('themes/' + themeId);
+  const latest = Object.fromEntries(restored.threads.map(t => [t.participantId, t.messages.at(-1).model]));
+  for (const thread of restored.threads) {
+    assert.equal(thread.messages[0].model.requested, selected);
+    assert.equal(thread.messages[0].model.explicit, true);
+  }
+  assert.deepEqual(latest.chatgpt, { requested: 'new-on-retry', explicit: true, actual: null });
+  assert.deepEqual(latest.claude, { requested: null, actual: 'claude-snapshot' });
+  assert.deepEqual(latest.grok, { requested: selected, actual: null, selfReported: 'reported-grok' });
+  assert.deepEqual(latest.agy, { requested: null, actual: null });
 });

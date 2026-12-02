@@ -106,7 +106,8 @@ export class Store {
         id INTEGER PRIMARY KEY CHECK(id = 1), providerId TEXT NOT NULL, model TEXT
       );
       CREATE TABLE IF NOT EXISTS answer_models (
-        messageId TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE, requested TEXT, actual TEXT, selfReported TEXT
+        messageId TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE, requested TEXT, actual TEXT, selfReported TEXT,
+        explicit INTEGER NOT NULL DEFAULT 0, session TEXT, rerouted TEXT
       );
       CREATE TABLE IF NOT EXISTS memories (
         id TEXT PRIMARY KEY, text TEXT NOT NULL, kind TEXT NOT NULL,
@@ -118,8 +119,18 @@ export class Store {
       );
       UPDATE threads SET status='error', error='前回の生成が中断されました。' WHERE status='streaming';
     `);
-    if (!this.db.prepare('PRAGMA table_info(answer_models)').all().some(column => column.name === 'selfReported')) {
-      this.db.exec('ALTER TABLE answer_models ADD COLUMN selfReported TEXT');
+    const columns = this.db.prepare('PRAGMA table_info(answer_models)').all().map(column => column.name);
+    if (!columns.includes('selfReported')) this.db.exec('ALTER TABLE answer_models ADD COLUMN selfReported TEXT');
+    if (!columns.includes('explicit')) {
+      // For these three providers, an unset preference previously sent no model.
+      // Grok always sent one to the SDK, so its old rows cannot establish a user choice.
+      this.transaction(() => this.db.exec(`
+        ALTER TABLE answer_models ADD COLUMN explicit INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE answer_models ADD COLUMN session TEXT;
+        ALTER TABLE answer_models ADD COLUMN rerouted TEXT;
+        UPDATE answer_models SET explicit=1 WHERE requested IS NOT NULL AND messageId IN
+          (SELECT id FROM messages WHERE participantId IN ('chatgpt','claude','agy'));
+      `));
     }
   }
 
@@ -246,23 +257,32 @@ export class Store {
     this.db.prepare('INSERT INTO model_preferences VALUES (?,?) ON CONFLICT(participantId) DO UPDATE SET model=excluded.model').run(participantId, model);
   }
 
-  startAnswerModel(answerId, requested) {
-    this.db.prepare('INSERT INTO answer_models(messageId,requested) VALUES (?,?) ON CONFLICT(messageId) DO UPDATE SET requested=excluded.requested, actual=NULL, selfReported=NULL')
-      .run(answerId, requested);
+  startAnswerModel(answerId, requested, explicit) {
+    this.db.prepare(`INSERT INTO answer_models(messageId,requested,explicit) VALUES (?,?,?)
+      ON CONFLICT(messageId) DO UPDATE SET requested=excluded.requested, explicit=excluded.explicit,
+        actual=NULL, selfReported=NULL, session=NULL, rerouted=NULL`).run(answerId, requested, Number(explicit));
   }
 
   reportAnswerModel(answerId, name, source) {
     if (typeof name === 'string' && name.trim() && name.length <= 256) {
-      const column = source === 'self-reported' ? 'selfReported' : 'actual';
+      let column = 'actual';
+      if (source === 'self-reported') column = 'selfReported';
+      if (source === 'session' || source === 'rerouted') column = source;
       this.db.prepare('UPDATE answer_models SET ' + column + '=? WHERE messageId=?').run(name, answerId);
     }
   }
 
   messages(themeId, participantId) {
-    return this.db.prepare(`SELECT m.id,m.role,m.text,m.quote,a.messageId,a.requested,a.actual,a.selfReported FROM messages m
+    return this.db.prepare(`SELECT m.id,m.role,m.text,m.quote,a.messageId,a.requested,a.actual,a.selfReported,a.explicit,a.session,a.rerouted FROM messages m
       LEFT JOIN answer_models a ON a.messageId=m.id WHERE m.themeId=? AND m.participantId=? ORDER BY m.rowid`).all(themeId, participantId)
-      .map(({ quote, messageId, requested, actual, selfReported, ...message }) => {
-        if (messageId) message.model = { requested, actual, ...(selfReported && { selfReported }) };
+      .map(({ quote, messageId, requested, actual, selfReported, explicit, session, rerouted, ...message }) => {
+        if (messageId) {
+          message.model = { requested, actual };
+          if (explicit) message.model.explicit = true;
+          if (session) message.model.session = session;
+          if (rerouted) message.model.rerouted = rerouted;
+          if (selfReported) message.model.selfReported = selfReported;
+        }
         if (!quote) return message;
         const stored = JSON.parse(quote);
         return Array.isArray(stored) ? { ...message, quotes: stored } : { ...message, quote: stored };

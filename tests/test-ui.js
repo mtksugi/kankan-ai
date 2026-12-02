@@ -5,7 +5,10 @@ import { answerModelLabel } from '../public/model-settings.js';
 import { appendQuote, messageBodyText, quotesAfterEdit, replyParts } from '../public/quotes.js';
 import { articleUrls, imageUrl, markdown, replyPreview, safeUrl, selectedSource } from '../public/view.js';
 
-test('answer headers show the reported model only when the answer has one', () => {
+test('answer headers use the explicit selection first, then the answer’s recorded model source', () => {
+  assert.equal(answerModelLabel({ explicit: true, requested: 'chosen', actual: 'other', rerouted: 'fallback' }), 'chosen');
+  assert.equal(answerModelLabel({ session: 'initial', rerouted: 'fallback' }), 'fallback');
+  assert.equal(answerModelLabel({ session: 'initial', selfReported: 'guessed' }), 'initial');
   assert.equal(answerModelLabel({ actual: 'snapshot', selfReported: 'other' }), 'snapshot');
   assert.equal(answerModelLabel({ requested: 'alias', selfReported: 'Grok 4.7' }), 'Grok 4.7 （自己申告）');
   assert.equal(answerModelLabel({ requested: 'alias', actual: null }), '');

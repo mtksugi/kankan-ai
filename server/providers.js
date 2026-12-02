@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { imageExtensions, inputErrors } from '../public/input-policy.js';
+import { codexSessionEvents, codexSessionRequest, decodeCodexSession } from './providers/codex-session.js';
 import { availableLocalFiles, claudePaths } from './providers/local-paths.js';
 import { modelInstruction, newModelMarker, separateModelReport } from './providers/model-report.js';
 import { cliEnvironment, providerError, runEvents } from './providers/process.js';
@@ -57,7 +58,7 @@ export async function prepareRequest(id, context, cwd) {
   const {images} = context.root;
   const roots = context.purpose === 'theme-title' ? [] : await availableLocalFiles(context.localFiles);
   const files = id === 'claude' ? await claudePaths(roots, cwd) : roots;
-  const modelMarker = !context.purpose && id !== 'claude' ? newModelMarker() : null;
+  const modelMarker = !context.purpose && !context.explicitModel && ['agy','grok'].includes(id) ? newModelMarker() : null;
   let prompt = promptFor(context);
   if (modelMarker) prompt = modelInstruction(modelMarker) + '\n' + prompt;
   if (files.length) {
@@ -72,8 +73,12 @@ export async function prepareRequest(id, context, cwd) {
   if (id === 'chatgpt') {
     const paths = await saveImages(images, cwd);
     const disabled = ['shell_tool','unified_exec','apps','plugins','hooks','browser_use','computer_use','multi_agent','multi_agent_v2','view_image','image_generation','memories'];
+    const controls = ['-c','forced_login_method="chatgpt"', ...disabled.flatMap(feature => ['--disable',feature])];
+    if (!context.purpose && !context.model) {
+      return codexSessionRequest(common, controls, prompt, paths, roots.length ? reader : null);
+    }
     const args = ['--no-daemon','--ask-for-approval','never','--search','exec','--ignore-user-config','--ignore-rules','--ephemeral','--sandbox','read-only','--skip-git-repo-check','--json',
-      '-c','forced_login_method="chatgpt"',...disabled.flatMap(feature => ['--disable',feature]),
+      ...controls,
       ...modelArgs,...paths.flatMap(path => ['--image',path]),'-'];
     if (roots.length) args.unshift('-c', 'mcp_servers.kankan_files.command=' + JSON.stringify(reader.command),
       '-c', 'mcp_servers.kankan_files.args=' + JSON.stringify(reader.args));
@@ -180,6 +185,7 @@ function readEvent(id, event, state) {
 }
 
 export function decodeResponse(id, request, events, onModel) {
+  if (request.appServer) return decodeCodexSession(events, onModel);
   const chunks = decodeEvents(id, request, events, onModel);
   return request.modelMarker ? separateModelReport(chunks, request.modelMarker, onModel) : chunks;
 }
@@ -219,7 +225,8 @@ async function* generate(id, context) {
   const cwd = await mkdtemp(join(tmpdir(), 'kankan-chat-'));
   try {
     const request = await prepareRequest(id, context, cwd);
-    yield* decodeResponse(id, request, runEvents(request, signal), context.onModel);
+    const events = request.appServer ? codexSessionEvents(request, signal) : runEvents(request, signal);
+    yield* decodeResponse(id, request, events, context.onModel);
   } catch (error) {
     if (deadline.aborted) throw new Error(`${names[id]} が制限時間内に応答しませんでした。`);
     throw error;
