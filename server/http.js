@@ -117,12 +117,16 @@ export function createApp({ dbPath, providers, learn = () => {}, usage = createU
       try {
         const context = store.context(themeId, participantId, answerId);
         const provider = participant(participantId);
-        const model = store.preferredModel(participantId) ?? provider.defaultModel ?? null;
-        store.startAnswerModel(answerId, model);
+        const selected = store.preferredModel(participantId);
+        const explicitModel = selected !== null;
+        const model = selected ?? provider.defaultModel ?? null;
+        store.startAnswerModel(answerId, model, explicitModel);
         const onModel = (name, source) => {
-          if (!controller.signal.aborted) store.reportAnswerModel(answerId, name, source);
+          if (controller.signal.aborted) return;
+          store.reportAnswerModel(answerId, name, source);
+          announce(themeId);
         };
-        for await (const chunk of provider.generate({ ...context, model, onModel, signal: controller.signal })) {
+        for await (const chunk of provider.generate({ ...context, model, explicitModel, onModel, signal: controller.signal })) {
           controller.signal.throwIfAborted();
           if (!chunk) continue;
           requireValue(typeof chunk === 'string', '回答の形式が不正です。');
