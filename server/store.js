@@ -106,7 +106,7 @@ export class Store {
         id INTEGER PRIMARY KEY CHECK(id = 1), providerId TEXT NOT NULL, model TEXT
       );
       CREATE TABLE IF NOT EXISTS answer_models (
-        messageId TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE, requested TEXT, actual TEXT
+        messageId TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE, requested TEXT, actual TEXT, selfReported TEXT
       );
       CREATE TABLE IF NOT EXISTS memories (
         id TEXT PRIMARY KEY, text TEXT NOT NULL, kind TEXT NOT NULL,
@@ -118,6 +118,9 @@ export class Store {
       );
       UPDATE threads SET status='error', error='前回の生成が中断されました。' WHERE status='streaming';
     `);
+    if (!this.db.prepare('PRAGMA table_info(answer_models)').all().some(column => column.name === 'selfReported')) {
+      this.db.exec('ALTER TABLE answer_models ADD COLUMN selfReported TEXT');
+    }
   }
 
   transaction(action) {
@@ -244,21 +247,22 @@ export class Store {
   }
 
   startAnswerModel(answerId, requested) {
-    this.db.prepare('INSERT INTO answer_models VALUES (?,?,NULL) ON CONFLICT(messageId) DO UPDATE SET requested=excluded.requested, actual=NULL')
+    this.db.prepare('INSERT INTO answer_models(messageId,requested) VALUES (?,?) ON CONFLICT(messageId) DO UPDATE SET requested=excluded.requested, actual=NULL, selfReported=NULL')
       .run(answerId, requested);
   }
 
-  reportAnswerModel(answerId, actual) {
-    if (typeof actual === 'string' && actual.trim() && actual.length <= 256) {
-      this.db.prepare('UPDATE answer_models SET actual=? WHERE messageId=?').run(actual, answerId);
+  reportAnswerModel(answerId, name, source) {
+    if (typeof name === 'string' && name.trim() && name.length <= 256) {
+      const column = source === 'self-reported' ? 'selfReported' : 'actual';
+      this.db.prepare('UPDATE answer_models SET ' + column + '=? WHERE messageId=?').run(name, answerId);
     }
   }
 
   messages(themeId, participantId) {
-    return this.db.prepare(`SELECT m.id,m.role,m.text,m.quote,a.messageId,a.requested,a.actual FROM messages m
+    return this.db.prepare(`SELECT m.id,m.role,m.text,m.quote,a.messageId,a.requested,a.actual,a.selfReported FROM messages m
       LEFT JOIN answer_models a ON a.messageId=m.id WHERE m.themeId=? AND m.participantId=? ORDER BY m.rowid`).all(themeId, participantId)
-      .map(({ quote, messageId, requested, actual, ...message }) => {
-        if (messageId) message.model = { requested, actual };
+      .map(({ quote, messageId, requested, actual, selfReported, ...message }) => {
+        if (messageId) message.model = { requested, actual, ...(selfReported && { selfReported }) };
         if (!quote) return message;
         const stored = JSON.parse(quote);
         return Array.isArray(stored) ? { ...message, quotes: stored } : { ...message, quote: stored };

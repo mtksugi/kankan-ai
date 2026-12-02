@@ -1,7 +1,8 @@
 import { api, badge, esc } from './view.js';
 
 export function answerModelLabel(model) {
-  return model?.actual ?? '';
+  if (model?.actual) return model.actual;
+  return model?.selfReported ? model.selfReported + ' （自己申告）' : '';
 }
 
 function renderModelRow(row, setting, { id, label, modelLabel = setting.name + ' のモデル', model, changed, save, notify }) {
