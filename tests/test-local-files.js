@@ -71,7 +71,10 @@ test('Codex, agy and Grok start the same scoped server, which can discover and r
     const c = await granted('「' + root + '」');
     const grok = JSON.parse((await prepareRequest('grok', c, dir)).input).localReader;
     const codex = await prepareRequest('chatgpt', c, dir);
-    assert.ok(codex.args.includes('mcp_servers.kankan_files.args=' + JSON.stringify(grok.args)));
+    const threadStart = JSON.parse(codex.nextInput({id:2,result:{config:{}}}));
+    assert.deepEqual(threadStart.params.config.mcp_servers.kankan_files, grok);
+    const explicit = await prepareRequest('chatgpt', {...c,model:'chosen'}, dir);
+    assert.ok(explicit.args.includes('mcp_servers.kankan_files.args=' + JSON.stringify(grok.args)));
     const cwd = await mkdtemp(join(dir, 'agy'));
     const agy = await prepareRequest('agy', c, cwd);
     const config = JSON.parse(await readFile(join(cwd, '.agents/mcp_config.json'), 'utf8'));

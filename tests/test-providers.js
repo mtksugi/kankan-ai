@@ -16,7 +16,7 @@ const context = {
 test('only public fields of the selected history and frozen profile enter provider input', async t => {
   const dir = await mkdtemp(join(tmpdir(),'kankan-test-'));
   t.after(() => rm(dir,{recursive:true,force:true}));
-  const codex = await prepareRequest('chatgpt',context,dir);
+  const codex = await prepareRequest('chatgpt',{...context,model:'chosen'},dir);
   assert.match(codex.input,/selected quote/);
   assert.deepEqual(JSON.parse(codex.input.split('\n').at(-1)).profile, [
     { text: 'shared profile' }, { text: 'Possible interest', kind: 'inferred' }
@@ -153,9 +153,9 @@ test('interactive JSONL client can wait for initialization and stop a long-lived
   assert.deepEqual(seen, [1, 2]);
 });
 
-test('each personal answer asks for a fresh model report in the existing request', async () => {
+test('each unspecified agy and Grok answer asks for a fresh model report in the existing request', async () => {
   const textOnly = { ...context, root: { ...context.root, images: [] } };
-  for (const id of ['chatgpt', 'agy', 'grok']) {
+  for (const id of ['agy', 'grok']) {
     const initial = await prepareRequest(id, { ...textOnly, history: [] }, tmpdir());
     const reply = await prepareRequest(id, textOnly, tmpdir());
     const retry = await prepareRequest(id, textOnly, tmpdir());
@@ -164,6 +164,8 @@ test('each personal answer asks for a fresh model report in the existing request
       assert.ok(request.input.includes(request.modelMarker));
       assert.ok(request.input.includes('UNKNOWN'));
     }
+    const specified = await prepareRequest(id, { ...textOnly, explicitModel:true, model:'chosen' }, tmpdir());
+    assert.equal(specified.modelMarker, null);
     for (const purpose of ['theme-title', 'side-chat']) {
       const request = await prepareRequest(id, { ...textOnly, purpose }, tmpdir());
       assert.equal(request.modelMarker, null);
