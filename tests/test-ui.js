@@ -6,7 +6,8 @@ import { appendQuote, messageBodyText, quotesAfterEdit, replyParts } from '../pu
 import { articleUrls, imageUrl, markdown, replyPreview, safeUrl, selectedSource } from '../public/view.js';
 
 test('answer headers show the reported model only when the answer has one', () => {
-  assert.equal(answerModelLabel({ requested: 'alias', actual: 'reported-snapshot' }), 'reported-snapshot');
+  assert.equal(answerModelLabel({ actual: 'snapshot', selfReported: 'other' }), 'snapshot');
+  assert.equal(answerModelLabel({ requested: 'alias', selfReported: 'Grok 4.7' }), 'Grok 4.7 （自己申告）');
   assert.equal(answerModelLabel({ requested: 'alias', actual: null }), '');
   assert.equal(answerModelLabel(undefined), '');
 });

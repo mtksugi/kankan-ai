@@ -119,8 +119,8 @@ export function createApp({ dbPath, providers, learn = () => {}, usage = createU
         const provider = participant(participantId);
         const model = store.preferredModel(participantId) ?? provider.defaultModel ?? null;
         store.startAnswerModel(answerId, model);
-        const onModel = actual => {
-          if (!controller.signal.aborted) store.reportAnswerModel(answerId, actual);
+        const onModel = (name, source) => {
+          if (!controller.signal.aborted) store.reportAnswerModel(answerId, name, source);
         };
         for await (const chunk of provider.generate({ ...context, model, onModel, signal: controller.signal })) {
           controller.signal.throwIfAborted();

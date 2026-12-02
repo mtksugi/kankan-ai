@@ -152,3 +152,73 @@ test('interactive JSONL client can wait for initialization and stop a long-lived
   }
   assert.deepEqual(seen, [1, 2]);
 });
+
+test('each personal answer asks for a fresh model report in the existing request', async () => {
+  const textOnly = { ...context, root: { ...context.root, images: [] } };
+  for (const id of ['chatgpt', 'agy', 'grok']) {
+    const initial = await prepareRequest(id, { ...textOnly, history: [] }, tmpdir());
+    const reply = await prepareRequest(id, textOnly, tmpdir());
+    const retry = await prepareRequest(id, textOnly, tmpdir());
+    assert.equal(new Set([initial.modelMarker, reply.modelMarker, retry.modelMarker]).size, 3);
+    for (const request of [initial, reply, retry]) {
+      assert.ok(request.input.includes(request.modelMarker));
+      assert.ok(request.input.includes('UNKNOWN'));
+    }
+    for (const purpose of ['theme-title', 'side-chat']) {
+      const request = await prepareRequest(id, { ...textOnly, purpose }, tmpdir());
+      assert.equal(request.modelMarker, null);
+      assert.doesNotMatch(request.input, /KANKAN_MODEL/);
+    }
+  }
+  const claude = await prepareRequest('claude', textOnly, tmpdir());
+  assert.equal(claude.modelMarker, null);
+  assert.doesNotMatch(claude.input, /KANKAN_MODEL/);
+});
+
+test('model reports stay outside streamed text, cumulative final events and markdown', async () => {
+  const modelMarker = '[[KANKAN_MODEL_abcd1234:';
+  const body = '過去の例 [[KANKAN_MODEL_別:別名]]\r\n\r\n```md\n' + '長い文'.repeat(9000) + '\n```';
+  for (const [id, name] of [['chatgpt','GPT-6.2'], ['agy','Gemini 4 Neon'], ['grok','Grok 4.7']]) {
+    const reported = [];
+    const step = text => {
+      if (id === 'chatgpt') return { type: 'item.completed', item: { type: 'agent_message', text } };
+      if (id === 'agy') return { event:'step_update', step_update:{step_type:'agent_response',text_delta:text} };
+      return { delta:text };
+    };
+    const footer = '\r\n' + modelMarker + name + ']]\n';
+    const events = [step(body), ...[...footer].map(step)];
+    if (id === 'agy') events.push({event:'result',result:{status:'SUCCESS',response:body + footer}});
+    if (id === 'grok') events.push({final:body + footer});
+    const stream = decodeResponse(id, {modelMarker}, events, (...args) => reported.push(args));
+    const first = await stream.next();
+    assert.ok(first.value.startsWith(body.slice(0, 200)));
+    assert.equal(first.value + (await chunks(stream)).join(''), body);
+    assert.deepEqual(reported, [[name, 'self-reported']]);
+  }
+});
+
+test('missing, unknown, echoed, broken or interrupted model reports never fabricate an identity', async () => {
+  const modelMarker = '[[KANKAN_MODEL_abcd1234:';
+  const reports = [];
+  const stream = events => decodeResponse('grok', {modelMarker}, events, name => reports.push(name));
+  for (const value of ['', 'unknown', 'N/A', 'not disclosed', 'わかりません', 'モデル名', 'MODEL_NAME', 'A'.repeat(150)]) {
+    const text = '答え。\n`' + modelMarker + value + ']]`';
+    assert.equal((await chunks(stream([{final:text}]))).join(''), '答え。');
+  }
+  for (const tail of ['\n' + modelMarker + 'Grok', '\n[[KANKAN_MODEL_abcd12', '\n`[[KANKAN_MODEL_abcd12']) {
+    assert.equal((await chunks(stream([{final:'答え。' + tail}]))).join(''), '答え。');
+  }
+  const noReport = '[[\r\n\n# 話題\n\n最後は [';
+  assert.equal((await chunks(stream([...noReport].map(delta => ({delta}))))).join(''), noReport);
+  const interrupted = stream([{delta:'答え。\n' + modelMarker + 'Grok 4.7'}, {failed:'execution failed'}]);
+  assert.deepEqual(await interrupted.next(), {done:false,value:'答え。'});
+  await assert.rejects(interrupted.next());
+  for (const text of ['部分回答 [', '部分回答\n', '```js\n0\n```']) {
+    const partial = stream([{delta:text}, {failed:'execution failed'}]);
+    const seen = [];
+    await assert.rejects(async () => { for await (const chunk of partial) seen.push(chunk); });
+    assert.equal(seen.join(''), text);
+  }
+  await assert.rejects(chunks(stream([{final:modelMarker + 'Grok 4.7]]'}])), /回答本文/);
+  assert.deepEqual(reports, []);
+});

@@ -459,3 +459,47 @@ test('side chats isolate the selected passage, history and model; deletion cance
   assert.equal(cancelled, true);
   assert.equal((await side(body)).status, 404);
 });
+
+test('a migrated answer keeps its provider metadata; self-reports follow a single answer across retry and restart', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'kankan-report-'));
+  const path = join(dir, 'data.db');
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const legacy = new Store(path);
+  const {themeId} = legacy.createTheme({text:'質問'});
+  const first = legacy.addThread(themeId, 'grok');
+  legacy.db.exec('ALTER TABLE answer_models DROP COLUMN selfReported');
+  legacy.db.prepare('INSERT INTO answer_models VALUES (?,?,?)').run(first, 'alias', 'old-snapshot');
+  legacy.append(first, '過去の回答');
+  legacy.status(themeId, 'grok', 'done');
+  legacy.db.close();
+  let turn = 0;
+  const provider = {id:'grok', name:'Grok', async *generate({onModel}) {
+    turn++;
+    if (turn === 1) onModel('Grok A', 'self-reported');
+    if (turn === 2) {
+      onModel('interrupted', 'self-reported');
+      throw new Error('失敗');
+    }
+    if (turn === 3) onModel('Grok B', 'self-reported');
+    yield '回答' + turn;
+  }};
+  let app = await listen({dbPath:path, providers:[provider]});
+  t.after(() => app.close());
+  const endpoint = 'themes/' + themeId + '/threads/grok/';
+  async function respond() {
+    await app.api(endpoint + 'messages', {text:'続き'}, {status:201});
+    return (await finished(app.api, themeId)).threads[0];
+  }
+  const {messages} = await respond();
+  assert.equal(messages[0].model.actual, 'old-snapshot');
+  assert.equal(messages[2].model.selfReported, 'Grok A');
+  assert.equal((await respond()).status, 'error');
+  await app.api(endpoint + 'retry', {}, {status:201});
+  await finished(app.api,themeId);
+  await respond();
+  await app.close();
+  app = await listen({dbPath:path, providers:[provider]});
+  const restored = (await app.api('themes/' + themeId)).threads[0].messages.filter(m => m.role === 'assistant');
+  assert.deepEqual(restored.map(m => m.model.selfReported), [undefined, 'Grok A', 'Grok B', undefined]);
+  assert.deepEqual(restored.map(m => m.text), ['過去の回答', '回答1', '回答3', '回答4']);
+});
