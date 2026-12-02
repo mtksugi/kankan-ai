@@ -310,9 +310,9 @@ function updateThread(theme, pid) {
       node.dataset.message = message.id;
       node.tabIndex = -1;
       const copyLabel = message.role === 'user' ? '自分の返信をコピー' : provider(pid).name + 'の回答をコピー';
-      node.innerHTML = `<div class="byline">${message.role === 'user' ? 'あなた' : badge(provider(pid)) + esc(provider(pid).name) + '<small class="answer-model"></small>'}
-          ${copyButton('message', copyLabel)}</div>
-        <div class="prose"></div>`;
+      node.innerHTML = `<div class="byline">${message.role === 'user' ? 'あなた' : badge(provider(pid)) + esc(provider(pid).name) + '<small class="answer-model"></small>'}</div>
+        <div class="prose"></div>
+        ${copyButton('message', copyLabel)}`;
       container.append(node);
     }
     node.querySelector('[data-copy="message"]').disabled = !(message.text || message.quote?.text);
