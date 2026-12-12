@@ -29,6 +29,8 @@ node --input-type=module -e 'import {Cursor} from "@cursor/sdk"; await Cursor.au
 
 個別会話でモデルを指定した場合は、各回答の送信時の指定名を表示します。「接続先の既定」を選んだChatGPTでは、回答を実行するCodex App Serverのスレッド開始時のモデル名を表示し、そのターンでモデルが切り替わると表示も更新します。未指定のClaudeは応答イベントのモデル名、未指定のagy・Grokは回答と同じリクエストで得た名前を「自己申告」と示します。名前が分からなければAI名だけを表示します。以前のGrokの記録は、SDKへ渡した名前だけでは設定で指定したかどうかを判別できないため、回答時に記録された報告を使います。
 
+個別会話の推論の深さは、Codexの `model_reasoning_effort`、Claude Code・Antigravityの `--effort`、Cursor SDKの `model.params` 内の `reasoning_effort` に渡します。「接続先の既定」では深さの指定を省略します。カスタムモデルで使える段階はモデルによって異なります。
+
 ## 契約の利用枠
 
 「利用枠」を開くと、ChatGPTはCodexの `account/rateLimits/read`、Claudeは組み込みの `/usage` で、それぞれの契約枠を照会します。残率は報告された使用率から計算します。枠の報告がない場合や照会に失敗した場合は、各カードの公式確認先を使えます。照会結果はローカルの画面にだけ表示します。[Codex App Server](https://learn.chatgpt.com/docs/app-server)・[Claude の使用状況レポート](https://code.claude.com/docs/en/agent-sdk/typescript#sdkusagereport)

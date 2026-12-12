@@ -6,6 +6,7 @@ import { sideContext, streamSideReply } from './side-chat.js';
 import { maxTitleChars } from '../public/input-policy.js';
 import { captureLocalFiles } from './providers/local-paths.js';
 import { readRoot, requireValue, Store } from './store.js';
+import { effortLevels, requestedModel } from '../public/reasoning.js';
 
 const publicDir = new URL('../public/', import.meta.url);
 const staticTypes = { html: 'text/html', js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml', png: 'image/png', ico: 'image/x-icon', woff2: 'font/woff2' };
@@ -94,7 +95,9 @@ export function createApp({ dbPath, providers, learn = () => {}, usage = createU
   }
 
   function modelSetting(provider) {
-    return { id: provider.id, name: provider.name, model: store.preferredModel(provider.id),
+    const model = store.preferredModel(provider.id);
+    return { id: provider.id, name: provider.name, model,
+      reasoningEffort: store.preferredEffort(provider.id), reasoningEfforts: effortLevels(provider.id, model),
       defaultModel: provider.defaultModel ?? null, suggestions: provider.suggestions ?? [] };
   }
 
@@ -119,7 +122,8 @@ export function createApp({ dbPath, providers, learn = () => {}, usage = createU
         const provider = participant(participantId);
         const selected = store.preferredModel(participantId);
         const explicitModel = selected !== null;
-        const model = selected ?? provider.defaultModel ?? null;
+        context.reasoningEffort = store.preferredEffort(participantId);
+        const model = requestedModel(participantId, selected ?? provider.defaultModel ?? null, context.reasoningEffort);
         store.startAnswerModel(answerId, model, explicitModel);
         const onModel = (name, source) => {
           if (controller.signal.aborted) return;
@@ -237,7 +241,7 @@ export function createApp({ dbPath, providers, learn = () => {}, usage = createU
     const modelSettingPath = path.match(/^\/api\/settings\/models\/([\w-]+)$/);
     if (modelSettingPath && method === 'PATCH') {
       const provider = participant(modelSettingPath[1]);
-      store.setPreferredModel(provider.id, body.model);
+      store.setPreferredModel(provider.id, body.model, body.reasoningEffort);
       return json(res, 200, modelSetting(provider));
     }
     if (themePath && method === 'DELETE') {

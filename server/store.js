@@ -1,3 +1,4 @@
+import { effortLevels } from '../public/reasoning.js';
 import { quoteBlock, replyParts } from '../public/quotes.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
@@ -102,6 +103,9 @@ export class Store {
       CREATE TABLE IF NOT EXISTS model_preferences (
         participantId TEXT PRIMARY KEY, model TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS reasoning_preferences (
+        participantId TEXT PRIMARY KEY, effort TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS side_settings (
         id INTEGER PRIMARY KEY CHECK(id = 1), providerId TEXT NOT NULL, model TEXT
       );
@@ -119,6 +123,12 @@ export class Store {
       );
       UPDATE threads SET status='error', error='前回の生成が中断されました。' WHERE status='streaming';
     `);
+    if (this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='chatgpt_reasoning'").get()) {
+      this.transaction(() => this.db.exec(`
+        INSERT OR IGNORE INTO reasoning_preferences SELECT 'chatgpt',effort FROM chatgpt_reasoning;
+        DROP TABLE chatgpt_reasoning;
+      `));
+    }
     const columns = this.db.prepare('PRAGMA table_info(answer_models)').all().map(column => column.name);
     if (!columns.includes('selfReported')) this.db.exec('ALTER TABLE answer_models ADD COLUMN selfReported TEXT');
     if (!columns.includes('explicit')) {
@@ -247,14 +257,21 @@ export class Store {
     return this.db.prepare('SELECT model FROM model_preferences WHERE participantId=?').get(participantId)?.model ?? null;
   }
 
-  setPreferredModel(participantId, model) {
-    validateModel(model);
-    if (model === null) {
-      this.db.prepare('DELETE FROM model_preferences WHERE participantId=?').run(participantId);
-      return;
-    }
+  preferredEffort(participantId) {
+    return this.db.prepare('SELECT effort FROM reasoning_preferences WHERE participantId=?').get(participantId)?.effort ?? null;
+  }
 
-    this.db.prepare('INSERT INTO model_preferences VALUES (?,?) ON CONFLICT(participantId) DO UPDATE SET model=excluded.model').run(participantId, model);
+  setPreferredModel(participantId, model, effort) {
+    validateModel(model);
+    const selectedEffort = effort === undefined ? this.preferredEffort(participantId) : effort;
+    requireValue(selectedEffort === null || effortLevels(participantId, model).includes(selectedEffort), 'このモデルで利用できる推論の深さを選んでください。');
+    this.transaction(() => {
+      if (model === null) this.db.prepare('DELETE FROM model_preferences WHERE participantId=?').run(participantId);
+      else this.db.prepare('INSERT INTO model_preferences VALUES (?,?) ON CONFLICT(participantId) DO UPDATE SET model=excluded.model').run(participantId, model);
+      if (effort === undefined) return;
+      if (effort === null) this.db.prepare('DELETE FROM reasoning_preferences WHERE participantId=?').run(participantId);
+      else this.db.prepare('INSERT INTO reasoning_preferences VALUES (?,?) ON CONFLICT(participantId) DO UPDATE SET effort=excluded.effort').run(participantId, effort);
+    });
   }
 
   startAnswerModel(answerId, requested, explicit) {
