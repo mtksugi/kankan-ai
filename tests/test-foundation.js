@@ -6,6 +6,8 @@ import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { articleText, articleUrl, fetchArticle, isPublicAddress } from '../server/articles.js';
 import { createApp } from '../server/http.js';
+import { needsClaudeLogin } from '../public/provider-errors.js';
+import { providerError } from '../server/providers/process.js';
 import { availableLocalFiles } from '../server/providers/local-paths.js';
 import { Store } from '../server/store.js';
 
@@ -148,6 +150,68 @@ test('same root and memory snapshot, private histories, quota isolation, quotes,
   await app.close();
   app = await listen(options);
   assert.deepEqual(await app.api(path), result);
+});
+
+test('Claude login is local, single-flight, and never resends the failed post', async t => {
+  let attempts = 0, calls = 0;
+  const started = Promise.withResolvers(), finish = Promise.withResolvers();
+  const app = await listen({ dbPath: ':memory:', providers: [{
+    id: 'claude', name: 'Claude', async *generate() {
+      if (++attempts === 1) throw providerError('Claude', '401');
+      yield '回答';
+    }
+  }], async login() {
+    calls++;
+    if (calls === 1) throw new Error('private login URL');
+    started.resolve();
+    await finish.promise;
+  } });
+  t.after(() => app.close());
+  const { id } = await app.api('themes', { text: '質問', participants: ['claude'] }, { status: 201 });
+  const thread = (await finished(app.api, id)).threads[0];
+  assert.ok(needsClaudeLogin(thread));
+  const path = 'claude/login', headers = { Origin: app.base };
+  await app.api(path, undefined, { status: 404 });
+  await app.api(path, {}, { status: 403 });
+  await app.api(path, {}, { headers: { Origin: 'https://example.org' }, status: 403 });
+  await app.api(path, { args: ['--console'] }, { headers, status: 400 });
+  assert.equal(calls, 0);
+  const failure = await app.api(path, {}, { headers, status: 502 });
+  assert.doesNotMatch(failure.error, /private/);
+  const login = app.api(path, {}, { headers });
+  await started.promise;
+  await app.api(path, {}, { headers, status: 409 });
+  finish.resolve();
+  assert.deepEqual(await login, { ok: true });
+  assert.equal(calls, 2);
+  assert.equal(attempts, 1);
+  assert.deepEqual((await app.api('themes/' + id)).threads[0], thread);
+  await app.api('themes/' + id + '/threads/claude/retry', {}, { status: 201 });
+  assert.equal((await finished(app.api, id)).threads[0].status, 'done');
+});
+
+test('disconnecting the login request or closing the server cancels the CLI', { timeout: 5000 }, async t => {
+  let started;
+  const app = await listen({ dbPath: ':memory:', providers: [{ id: 'claude', name: 'Claude' }],
+    async login(signal) {
+      started.resolve(signal);
+      await delay(60_000, null, { signal });
+    }
+  });
+  t.after(() => app.close());
+  for (const close of [false, true]) {
+    started = Promise.withResolvers();
+    const controller = new AbortController();
+    const request = fetch(app.base + '/api/claude/login', {
+      method: 'POST', headers: { Origin: app.base, 'Content-Type': 'application/json' },
+      body: '{}', signal: controller.signal,
+    }).catch(() => {});
+    const signal = await started.promise;
+    const stopped = new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+    if (close) await app.close();
+    else controller.abort();
+    await Promise.all([stopped, request]);
+  }
 });
 
 test('refuses cross-origin requests, invalid participants and oversized or missing assets', async t => {

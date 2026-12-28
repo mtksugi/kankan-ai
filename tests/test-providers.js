@@ -1,10 +1,33 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp, readFile, realpath, rm} from 'node:fs/promises';
+import {mkdtemp, readFile, realpath, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {prepareRequest, decodeResponse} from '../server/providers.js';
-import {runEvents} from '../server/providers/process.js';
+import {loginClaude, runEvents} from '../server/providers/process.js';
+
+test('Claude login runs only auth login in a disposable directory and stops on abort', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'kankan-login-test-'));
+  const path = process.env.PATH;
+  t.after(async () => {
+    process.env.PATH = path;
+    await rm(dir, {recursive:true, force:true});
+  });
+  process.env.PATH = dir;
+  const cli = join(dir, 'claude');
+  await writeFile(cli, `#!/bin/sh
+    [ "$#" = 2 ] && [ "$1" = auth ] && [ "$2" = login ] || exit 2
+    echo 'private URL'
+    pwd > "$0.cwd"
+  `, {mode:0o700});
+  await loginClaude(new AbortController().signal);
+  const cwd = (await readFile(cli + '.cwd', 'utf8')).trim();
+  await assert.rejects(readFile(cwd), {code:'ENOENT'});
+  await writeFile(cli, '#!/bin/sh\necho "private URL" >&2\nexit 1\n');
+  await assert.rejects(loginClaude(new AbortController().signal), /^Error: Claude login failed$/);
+  await writeFile(cli, '#!/bin/sh\nexec /bin/sleep 30\n');
+  await assert.rejects(loginClaude(AbortSignal.timeout(100)), {name:'TimeoutError'});
+});
 
 const context = {
   root: {text:'topic',articles:[{url:'https://example.org',title:'title',text:'article'}],

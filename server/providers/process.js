@@ -1,5 +1,9 @@
 import { spawn } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
+import { authMessage } from '../../public/provider-errors.js';
 
 // Passing an explicit environment avoids silently using separately billed API credentials.
 export function cliEnvironment() {
@@ -12,7 +16,7 @@ const MAX_EVENT_BYTES = 32 * 1024 * 1024;
 export function providerError(name, diagnostic) {
   const detail = String(diagnostic);
   if (/authenticat|unauth|sign.?in|login|log in|api.?key|credential|permission.?denied|insufficient.?scope|forbidden|\b40[13]\b/i.test(detail)) {
-    return Object.assign(new Error(`${name} の認証を確認してください。接続方法は docs/providers.md にあります。`), { code: 'auth' });
+    return Object.assign(new Error(authMessage(name)), { code: 'auth' });
   }
   if (/\b429\b|quota|rate.?limit|resource.exhausted|usage.limit|capacity.limit|credit.limit|out of.*credits|hit your.*limit/i.test(detail)) {
     return Object.assign(new Error(`${name} はいま利用上限に達しています。`), { code: 'quota' });
@@ -28,6 +32,32 @@ function stopGroup(child) {
   if (!child.pid) return;
   try { process.kill(-child.pid, 'SIGKILL'); }
   catch (error) { if (error.code !== 'ESRCH') throw error; }
+}
+
+export async function loginClaude(signal) {
+  const cwd = await mkdtemp(join(tmpdir(), 'kankan-login-'));
+  try {
+    signal.throwIfAborted();
+    // Claude opens the browser and handles the callback. Keep stdin open for
+    // the CLI's prompt and discard all output, including authorization URLs.
+    const child = spawn('claude', ['auth', 'login'], {
+      cwd, env: cliEnvironment(), detached: true, stdio: ['pipe', 'ignore', 'ignore'],
+    });
+    const stop = () => stopGroup(child);
+    signal.addEventListener('abort', stop, { once: true });
+    try {
+      const code = await new Promise((resolve, reject) => {
+        child.once('error', reject);
+        child.once('close', resolve);
+      });
+      signal.throwIfAborted();
+      if (code !== 0) throw new Error('Claude login failed');
+    } finally {
+      signal.removeEventListener('abort', stop);
+    }
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
 }
 
 async function* lines(stream) {
