@@ -2,8 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { conversationText } from '../public/conversation-copy.js';
 import { answerModelLabel } from '../public/model-settings.js';
+import { needsClaudeLogin } from '../public/provider-errors.js';
 import { appendQuote, messageBodyText, quotesAfterEdit, replyParts } from '../public/quotes.js';
 import { articleUrls, imageUrl, markdown, replyPreview, safeUrl, selectedSource } from '../public/view.js';
+
+test('only Claude authentication errors offer login, including previously saved threads', () => {
+  const thread = { participantId: 'claude', status: 'error', error: 'Claude の認証を確認してください。接続方法は docs/providers.md にあります。' };
+  assert.ok(needsClaudeLogin(thread));
+  assert.ok(!needsClaudeLogin({ ...thread, participantId: 'chatgpt' }));
+  assert.ok(!needsClaudeLogin({ ...thread, status: 'quota' }));
+  assert.ok(!needsClaudeLogin({ ...thread, error: 'Claude との接続に失敗しました。' }));
+});
 
 test('answer headers use the explicit selection first, then the answer’s recorded model source', () => {
   assert.equal(answerModelLabel({ explicit: true, requested: 'chosen', actual: 'other', rerouted: 'fallback' }), 'chosen');

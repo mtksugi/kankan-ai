@@ -240,8 +240,8 @@ export function badge(provider) {
   return `<span aria-hidden="true" class="badge ${key}">${esc(symbols[key] || provider.name.slice(0, 1))}</span>`;
 }
 
-export async function api(path, method = 'GET', data) {
-  const options = { method };
+export async function api(path, method = 'GET', data, signal) {
+  const options = { method, signal };
   if (data !== undefined) {
     options.headers = { 'Content-Type': 'application/json' };
     options.body = JSON.stringify(data);

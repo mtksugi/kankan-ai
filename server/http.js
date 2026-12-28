@@ -5,6 +5,7 @@ import { fetchArticle } from './articles.js';
 import { sideContext, streamSideReply } from './side-chat.js';
 import { maxTitleChars } from '../public/input-policy.js';
 import { captureLocalFiles } from './providers/local-paths.js';
+import { loginClaude } from './providers/process.js';
 import { readRoot, requireValue, Store } from './store.js';
 import { effortLevels, requestedModel } from '../public/reasoning.js';
 
@@ -60,11 +61,12 @@ async function staticAsset(path, res) {
 
 // Start with app.server.listen(port, '127.0.0.1'). await app.close() stops HTTP,
 // disconnects EventSource clients, aborts generators, waits for them, and closes SQLite.
-export function createApp({ dbPath, providers, learn = () => {}, usage = createUsageReader() }) {
+export function createApp({ dbPath, providers, learn = () => {}, usage = createUsageReader(), login = loginClaude }) {
   const store = new Store(dbPath);
   const byId = new Map(providers.map(provider => [provider.id, provider]));
   const clients = new Set();
   const runs = new Map();
+  const loginKey = Symbol('claude-login');
   const dirty = new Set();
   const themeRemoved = new Error('テーマが削除されました。');
   let noticeTimer;
@@ -218,6 +220,28 @@ export function createApp({ dbPath, providers, learn = () => {}, usage = createU
     }
 
     const body = method === 'POST' || method === 'PATCH' ? await jsonBody(req) : {};
+    if (path === '/api/claude/login' && method === 'POST') {
+      requireValue(req.headers.origin === 'http://' + req.headers.host, '送信元が一致しません。', 403);
+      requireValue(byId.has('claude') && !Object.keys(body).length, 'ログインの指定を確認してください。');
+      requireValue(!runs.has(loginKey), '別の画面でログイン中です。', 409);
+      if (res.destroyed) return;
+      const controller = new AbortController();
+      res.once('close', () => controller.abort());
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(5 * 60_000)]);
+      const done = login(signal);
+      runs.set(loginKey, { controller, done });
+      try {
+        await done;
+        if (!res.destroyed) json(res, 200, { ok: true });
+      } catch {
+        if (res.destroyed) return;
+        if (signal.aborted) return json(res, 504, { error: 'ログインがタイムアウトしました。' });
+        return json(res, 502, { error: 'ログインできませんでした。Claude Code の設定を確認してください。' });
+      } finally {
+        runs.delete(loginKey);
+      }
+      return;
+    }
     if (path === '/api/settings/side' && method === 'PATCH') {
       const provider = participant(body.providerId);
       store.setSideSetting(provider.id, body.model);

@@ -9,6 +9,8 @@ import { showUsage } from './usage.js';
 import { answerModelLabel, showSettings } from './model-settings.js';
 import { bindMemoryImport } from './memory-import.js';
 import { themeHistory } from './theme-actions.js';
+import { needsClaudeLogin } from './provider-errors.js';
+import { showClaudeLogin } from './claude-login.js';
 
 const side = sideChat();
 const page = document.querySelector('#page');
@@ -334,12 +336,15 @@ function updateThread(theme, pid) {
   }
   const status = page.querySelector('#thread-state');
   const failed = ['error', 'quota'].includes(thread.status);
-  const state = JSON.stringify([thread.status, thread.error]);
+  const state = JSON.stringify([thread.status, thread.error, thread.messages.at(-1)?.id]);
   if (status.dataset.state !== state) {
     status.dataset.state = state;
-    status.innerHTML = failed ? `<div class="issue"><b>${statusLabel(thread)}</b> ${esc(thread.error || '')}
-      <button type="button" class="text-action" data-retry-thread>もう一度試す</button></div>` :
-      thread.status === 'streaming' ? '<p class="thinking">返事を生成中…</p>' : '';
+    if (needsClaudeLogin(thread)) showClaudeLogin(status);
+    else {
+      status.innerHTML = failed ? `<div class="issue"><b>${statusLabel(thread)}</b> ${esc(thread.error || '')}
+        <button type="button" class="text-action" data-retry-thread>もう一度試す</button></div>` :
+        thread.status === 'streaming' ? '<p class="thinking">返事を生成中…</p>' : '';
+    }
   }
   page.querySelector('#reply')._setSendState();
 }
@@ -560,7 +565,12 @@ page.addEventListener('click', async event => {
   control.disabled = true;
   try {
     if (control.hasAttribute('data-add')) await api(endpoint(id) + '/threads', 'POST', { participantId: control.dataset.add });
-    else await api(threadEndpoint(id, screen.pid) + '/retry', 'POST', {});
+    else {
+      await api(threadEndpoint(id, screen.pid) + '/retry', 'POST', {});
+      // Even a fast retry can end in the same authentication error.
+      const status = control.closest('#thread-state');
+      if (status) delete status.dataset.state;
+    }
     requestUpdate(id);
   } catch (err) { notify(err.message); }
   finally { control.disabled = false; }
